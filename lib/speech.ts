@@ -1,0 +1,88 @@
+/**
+ * Text-to-Speech utility using Web Speech API (speechSynthesis)
+ * Creates a co-driver experience with voice confirmations
+ */
+
+interface SpeechOptions {
+  enabled?: boolean
+  rate?: number
+  pitch?: number
+}
+
+let isSpeaking = false
+let speechEnabled = true
+
+/**
+ * Convert text to speech using Web Speech API
+ * Non-blocking, runs asynchronously
+ */
+export function speak(text: string, options: SpeechOptions = {}): void {
+  const { enabled = true, rate = 1, pitch = 1 } = options
+
+  if (!enabled || !speechEnabled) {
+    return
+  }
+
+  // Check if speechSynthesis is available
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    console.warn('[v0] Speech Synthesis API not available')
+    return
+  }
+
+  // Cancel any ongoing speech
+  window.speechSynthesis.cancel()
+
+  const utterance = new SpeechSynthesisUtterance(text)
+  utterance.rate = rate
+  utterance.pitch = pitch
+  utterance.volume = 1
+
+  utterance.onstart = () => {
+    isSpeaking = true
+  }
+
+  utterance.onend = () => {
+    isSpeaking = false
+  }
+
+  utterance.onerror = (event) => {
+    console.error('[v0] Speech synthesis error:', event.error)
+    isSpeaking = false
+  }
+
+  // Speak asynchronously (non-blocking)
+  window.speechSynthesis.speak(utterance)
+}
+
+/**
+ * Check if speech is currently playing
+ */
+export function isSpeakingNow(): boolean {
+  return isSpeaking || (typeof window !== 'undefined' && window.speechSynthesis.speaking)
+}
+
+/**
+ * Toggle speech on/off
+ */
+export function setSpeechEnabled(enabled: boolean): void {
+  speechEnabled = enabled
+  if (!enabled && typeof window !== 'undefined') {
+    window.speechSynthesis.cancel()
+  }
+}
+
+/**
+ * Get current speech enabled state
+ */
+export function isSpeechEnabled(): boolean {
+  return speechEnabled
+}
+
+/**
+ * Stop any ongoing speech
+ */
+export function stopSpeech(): void {
+  if (typeof window !== 'undefined') {
+    window.speechSynthesis.cancel()
+  }
+}
