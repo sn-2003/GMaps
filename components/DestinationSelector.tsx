@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { Search, MapPin, AlertCircle, Loader } from 'lucide-react'
-import { geocodeDestination } from '@/lib/location'
+import { hybridSearch } from '@/lib/location'
 
 interface Destination {
   name: string
@@ -44,13 +44,8 @@ export default function DestinationSelector({
     setIsSearching(true)
     searchTimeoutRef.current = setTimeout(async () => {
       try {
-        const results = await geocodeDestination(query, token, userLocation)
-        setSuggestions(
-          results.map((coords, index) => ({
-            name: `${query} - Result ${index + 1}`,
-            coords,
-          }))
-        )
+        const results = await hybridSearch(query, token, userLocation)
+        setSuggestions(results)
         setShowSuggestions(true)
         setError(null)
       } catch (err) {
@@ -102,7 +97,7 @@ export default function DestinationSelector({
 
       {/* Suggestions dropdown */}
       {showSuggestions && suggestions.length > 0 && (
-        <div className="absolute top-full left-0 right-0 mt-1 z-50 bg-card border border-border rounded-lg shadow-lg overflow-hidden">
+        <div className="absolute top-full left-0 right-0 mt-1 z-50 bg-card border border-border rounded-lg shadow-lg overflow-y-auto max-h-80">
           {suggestions.map((dest, index) => (
             <button
               key={index}
