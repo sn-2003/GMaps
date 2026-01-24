@@ -8,7 +8,9 @@ import { drawRoute } from '@/services/mapbox'
 import { RouteEngine } from '@/services/routeEngine'
 import { getUserLocation, coordsToMapbox } from '@/lib/location'
 import DestinationSelector from './DestinationSelector'
+import TurnByTurnPanel from '@/components/TurnByTurnPanel'
 import { Loader, MapPin } from 'lucide-react'
+import { trackEvent } from '@/lib/analytics'
 
 interface Destination {
   name: string
@@ -39,6 +41,8 @@ export default function MapView() {
   const [isRecenteringLocation, setIsRecenteringLocation] = useState(false)
   const [currentETA, setCurrentETA] = useState<number | null>(null)
   const [currentDistance, setCurrentDistance] = useState<number | null>(null)
+  const [steps, setSteps] = useState<any[]>([])
+  const [currentStepIndex, setCurrentStepIndex] = useState<number>(0)
   const [isRouteActive, setIsRouteActive] = useState(false)
 
   // Get user location on mount
@@ -122,6 +126,10 @@ export default function MapView() {
         await drawRoute(map.current!, sourceCoords, destCoords)
         console.log('[v0] Route drawn successfully')
         setIsRouteActive(true)
+        trackEvent('route_started', {
+          source: { lng: sourceCoords[0], lat: sourceCoords[1] },
+          destination: { lng: destCoords[0], lat: destCoords[1] },
+        })
 
         // Initialize RouteEngine with ETA callback
         globalRouteEngine = new RouteEngine(
@@ -132,6 +140,10 @@ export default function MapView() {
           (eta, distance) => {
             setCurrentETA(eta)
             setCurrentDistance(distance)
+          },
+          (newSteps, idx) => {
+            setSteps(newSteps)
+            setCurrentStepIndex(idx)
           }
         )
         console.log('[v0] RouteEngine initialized with live ETA updates')
@@ -237,6 +249,10 @@ export default function MapView() {
     }
 
     console.log('[v0] Directions exited')
+    trackEvent('route_ended', {
+      eta_minutes: currentETA ? Math.round(currentETA) : null,
+      distance_km: currentDistance ? Number((currentDistance / 1000).toFixed(1)) : null,
+    })
   }
 
   return (
@@ -332,6 +348,11 @@ export default function MapView() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Turn-by-turn panel */}
+      {isRouteActive && steps.length > 0 && (
+        <TurnByTurnPanel steps={steps} currentIndex={currentStepIndex} />
       )}
 
       {/* Exit Directions Button - Shows when route is active */}

@@ -8,6 +8,7 @@ import {
   getPreferenceExplanation,
 } from '@/preferences/preferenceEvaluator'
 import { getActivePreferences } from '@/preferences/preferenceStore'
+import { trackEvent } from '@/lib/analytics'
 
 export interface Waypoint {
   coordinates: [number, number]
@@ -23,6 +24,19 @@ export interface RouteState {
   currentETA?: number // in minutes
   currentDistance?: number // in meters
   lastDecisionTrace?: DecisionTrace
+  currentSteps?: TurnStep[]
+  currentStepIndex?: number
+}
+
+export interface TurnStep {
+  instruction: string
+  distance: number
+  duration: number
+  maneuver: {
+    location: [number, number]
+    type?: string
+    modifier?: string
+  }
 }
 
 export interface POIRankingScore {
@@ -46,13 +60,17 @@ export class RouteEngine {
   private mapboxToken: string
   private etaUpdateInterval?: NodeJS.Timeout
   private onETAUpdate?: (eta: number, distance: number) => void
+  private onStepsUpdate?: (steps: TurnStep[], currentIndex: number) => void
+  private deviationInterval?: NodeJS.Timeout
+  private deviationHits: number = 0
 
   constructor(
     map: mapboxgl.Map,
     source: [number, number],
     destination: [number, number],
     token: string,
-    onETAUpdate?: (eta: number, distance: number) => void
+    onETAUpdate?: (eta: number, distance: number) => void,
+    onStepsUpdate?: (steps: TurnStep[], currentIndex: number) => void
   ) {
     if (!token) {
       throw new Error('Mapbox token is required for RouteEngine')
@@ -60,6 +78,7 @@ export class RouteEngine {
     this.map = map
     this.mapboxToken = token
     this.onETAUpdate = onETAUpdate
+    this.onStepsUpdate = onStepsUpdate
     this.routeState = {
       source,
       destination,
@@ -67,6 +86,8 @@ export class RouteEngine {
     }
     // Start live ETA updates every 30 seconds
     this.startETAUpdates()
+    // Monitor deviation and auto-reroute
+    this.startDeviationMonitor()
   }
 
   /**
@@ -434,6 +455,30 @@ export class RouteEngine {
       this.routeState.currentETA = etaMinutes
       this.routeState.currentDistance = distanceMeters
 
+      // Extract turn-by-turn steps
+      const legs = route.legs || []
+      const steps: TurnStep[] = []
+      for (const leg of legs) {
+        for (const step of leg.steps || []) {
+          steps.push({
+            instruction: step?.maneuver?.instruction || step?.name || 'Continue',
+            distance: step?.distance || 0,
+            duration: step?.duration || 0,
+            maneuver: {
+              location: step?.maneuver?.location || [this.routeState.source[0], this.routeState.source[1]],
+              type: step?.maneuver?.type,
+              modifier: step?.maneuver?.modifier,
+            },
+          })
+        }
+      }
+      this.routeState.currentSteps = steps
+      // Initialize current step to the first
+      this.routeState.currentStepIndex = 0
+      if (this.onStepsUpdate) {
+        this.onStepsUpdate(steps, 0)
+      }
+
       // Evaluate preferences and create decision trace
       await this.evaluatePreferencesWithTrace(etaMinutes)
 
@@ -448,6 +493,12 @@ export class RouteEngine {
       console.log('[v0] Route recalculated successfully', {
         eta: `${Math.round(etaMinutes)} min`,
         distance: `${(distanceMeters / 1000).toFixed(1)} km`,
+      })
+      // Structured analytics
+      trackEvent('route_recalculated', {
+        eta_minutes: Math.round(etaMinutes),
+        distance_km: Number((distanceMeters / 1000).toFixed(1)),
+        steps: steps.length,
       })
     } catch (error) {
       console.error('[v0] Error recalculating route:', error)
@@ -504,6 +555,9 @@ export class RouteEngine {
         this.routeState.currentETA = etaMinutes
         this.routeState.currentDistance = distanceMeters
 
+        // Update current step based on proximity to maneuvers
+        this.updateCurrentStep([currentLocation[0], currentLocation[1]])
+
         // Notify callback
         if (this.onETAUpdate) {
           this.onETAUpdate(etaMinutes, distanceMeters)
@@ -527,6 +581,85 @@ export class RouteEngine {
       clearInterval(this.etaUpdateInterval)
       this.etaUpdateInterval = undefined
     }
+    if (this.deviationInterval) {
+      clearInterval(this.deviationInterval)
+      this.deviationInterval = undefined
+    }
+  }
+
+  /**
+   * Monitor deviation from current route and auto-reroute
+   */
+  private startDeviationMonitor(): void {
+    this.deviationInterval = setInterval(() => {
+      try {
+        const coords = this.getRouteCoordinates()
+        if (!coords || coords.length === 0) return
+        const center = this.map.getCenter()
+        const user: [number, number] = [center.lng, center.lat]
+
+        // Find nearest route coordinate
+        let min = Infinity
+        for (let i = 0; i < coords.length; i += 10) {
+          const d = this.haversineDistance(coords[i], user)
+          if (d < min) min = d
+        }
+
+        // If user is > 75m away from the route, count a deviation hit
+        if (min > 75) {
+          this.deviationHits += 1
+        } else {
+          this.deviationHits = 0
+        }
+
+        // Trigger reroute after 2 consecutive hits (~60s)
+        if (this.deviationHits >= 2) {
+          this.deviationHits = 0
+          this.rerouteFromCurrentLocation()
+        }
+      } catch (err) {
+        // swallow
+      }
+    }, 30000)
+  }
+
+  /**
+   * Reroute starting from current location
+   */
+  private async rerouteFromCurrentLocation(): Promise<void> {
+    try {
+      const center = this.map.getCenter()
+      const current: [number, number] = [center.lng, center.lat]
+      this.routeState.source = current
+
+      trackEvent('auto_reroute_triggered', {
+        reason: 'deviation_detected',
+      })
+
+      await this.recalculateRoute()
+    } catch (error) {
+      console.error('[v0] Error in auto-reroute:', error)
+    }
+  }
+
+  /**
+   * Update current step index based on nearest maneuver
+   */
+  private updateCurrentStep(current: [number, number]): void {
+    const steps = this.routeState.currentSteps || []
+    if (steps.length === 0) return
+
+    let nearest = 0
+    let min = Infinity
+    for (let i = 0; i < steps.length; i++) {
+      const d = this.haversineDistance(steps[i].maneuver.location, current)
+      if (d < min) {
+        min = d
+        nearest = i
+      }
+    }
+    this.routeState.currentStepIndex = nearest
+    if (this.onStepsUpdate) this.onStepsUpdate(steps, nearest)
   }
 
   /**

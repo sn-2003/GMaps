@@ -13,6 +13,7 @@ import {
   getTemporaryPreferences,
 } from '@/preferences/preferenceStore'
 import { getPreferenceExplanation } from '@/preferences/preferenceEvaluator'
+import { trackEvent } from '@/lib/analytics'
 
 export interface Message {
   id: string
@@ -175,6 +176,11 @@ export default function ChatPanel({ onUserCommand }: ChatPanelProps) {
               if (trace.overriddenPreferences.length > 0) {
                 const overridden = trace.overriddenPreferences[0]
                 assistantResponse += ` Note: The current route overrides "${overridden.rule}" due to ${overridden.reason}.`
+                trackEvent('override_shown', {
+                  rule: overridden.rule,
+                  reason: overridden.reason,
+                  eta_impact_minutes: trace.etaImpactMinutes,
+                })
               }
             } catch (error) {
               console.error('[v0] Error evaluating preferences:', error)
