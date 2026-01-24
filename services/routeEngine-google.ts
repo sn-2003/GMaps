@@ -1,0 +1,356 @@
+/**
+ * RouteEngine for Google Maps
+ * Manages routing, waypoints, live updates, and turn-by-turn guidance
+ */
+
+import { Preference } from '@/preferences/preferenceStore'
+import { DecisionTrace } from '@/types/DecisionTrace'
+import {
+  evaluatePreferences as evaluatePrefs,
+  getPreferenceExplanation,
+} from '@/preferences/preferenceEvaluator'
+import { getActivePreferences } from '@/preferences/preferenceStore'
+import { trackEvent } from '@/lib/analytics'
+
+export interface TurnStep {
+  instruction: string
+  distance: number // meters
+  duration: number // seconds
+  maneuver: {
+    location: [number, number] // [lng, lat]
+    type?: string
+    modifier?: string
+  }
+}
+
+export interface RouteState {
+  source: [number, number]
+  destination: [number, number]
+  waypoints: [number, number][]
+  currentRoute?: google.maps.DirectionsRoute
+  currentETA?: number // minutes
+  currentDistance?: number // meters
+  lastDecisionTrace?: DecisionTrace
+  currentSteps?: TurnStep[]
+  currentStepIndex?: number
+}
+
+export class RouteEngine {
+  public map: google.maps.Map
+  private apiKey: string
+  private routeState: RouteState
+  private directionsService: google.maps.DirectionsService
+  private directionsRenderer: google.maps.DirectionsRenderer
+  private etaUpdateInterval?: NodeJS.Timeout
+  private deviationInterval?: NodeJS.Timeout
+  private onETAUpdate?: (eta: number, distance: number) => void
+  private onStepsUpdate?: (steps: TurnStep[], currentIndex: number) => void
+  private deviationHits: number = 0
+
+  constructor(
+    map: google.maps.Map,
+    source: [number, number],
+    destination: [number, number],
+    apiKey: string,
+    onETAUpdate?: (eta: number, distance: number) => void,
+    onStepsUpdate?: (steps: TurnStep[], currentIndex: number) => void
+  ) {
+    if (!apiKey) {
+      throw new Error('Google Maps API key is required')
+    }
+
+    this.map = map
+    this.apiKey = apiKey
+    this.onETAUpdate = onETAUpdate
+    this.onStepsUpdate = onStepsUpdate
+    this.routeState = {
+      source,
+      destination,
+      waypoints: [],
+    }
+
+    this.directionsService = new google.maps.DirectionsService()
+    this.directionsRenderer = new google.maps.DirectionsRenderer({
+      map: this.map,
+      suppressMarkers: false,
+      polylineOptions: {
+        strokeColor: '#4285F4',
+        strokeWeight: 5,
+        strokeOpacity: 0.8,
+      },
+    })
+
+    // Initial route calculation
+    this.recalculateRoute()
+
+    // Start live ETA updates every 30 seconds
+    this.startETAUpdates()
+
+    // Monitor deviation and auto-reroute
+    this.startDeviationMonitor()
+  }
+
+  /**
+   * Recalculate route and update ETA/steps
+   */
+  async recalculateRoute(): Promise<void> {
+    try {
+      const waypoints = this.routeState.waypoints.map((coord) => ({
+        location: { lat: coord[1], lng: coord[0] },
+        stopover: true,
+      }))
+
+      const request: google.maps.DirectionsRequest = {
+        origin: { lat: this.routeState.source[1], lng: this.routeState.source[0] },
+        destination: { lat: this.routeState.destination[1], lng: this.routeState.destination[0] },
+        waypoints: waypoints.length > 0 ? waypoints : undefined,
+        travelMode: google.maps.TravelMode.DRIVING,
+        optimizeWaypoints: false,
+        provideRouteAlternatives: false,
+        avoidHighways: false,
+        avoidTolls: false,
+      }
+
+      const result = await this.directionsService.route(request)
+
+      if (result.routes && result.routes.length > 0) {
+        const route = result.routes[0]
+        this.routeState.currentRoute = route
+
+        // Calculate total duration and distance
+        let totalDuration = 0
+        let totalDistance = 0
+        route.legs.forEach((leg) => {
+          if (leg.duration?.value) totalDuration += leg.duration.value
+          if (leg.distance?.value) totalDistance += leg.distance.value
+        })
+
+        this.routeState.currentETA = totalDuration / 60 // convert to minutes
+        this.routeState.currentDistance = totalDistance // meters
+
+        // Extract steps
+        const steps = this.extractSteps(route)
+        this.routeState.currentSteps = steps
+        this.routeState.currentStepIndex = 0
+
+        // Display route on map
+        this.directionsRenderer.setDirections(result)
+
+        // Notify callbacks
+        if (this.onETAUpdate) {
+          this.onETAUpdate(this.routeState.currentETA, this.routeState.currentDistance)
+        }
+        if (this.onStepsUpdate && steps.length > 0) {
+          this.onStepsUpdate(steps, 0)
+        }
+
+        trackEvent('route_recalculated', {
+          eta_minutes: Math.round(this.routeState.currentETA),
+          distance_km: (this.routeState.currentDistance / 1000).toFixed(1),
+          waypoints_count: this.routeState.waypoints.length,
+        })
+
+        console.log('[RouteEngine] Route calculated:', {
+          eta: Math.round(this.routeState.currentETA),
+          distance: (this.routeState.currentDistance / 1000).toFixed(1),
+        })
+      }
+    } catch (error) {
+      console.error('[RouteEngine] Error calculating route:', error)
+    }
+  }
+
+  /**
+   * Extract turn-by-turn steps from route
+   */
+  private extractSteps(route: google.maps.DirectionsRoute): TurnStep[] {
+    const steps: TurnStep[] = []
+
+    route.legs.forEach((leg) => {
+      leg.steps.forEach((step) => {
+        steps.push({
+          instruction: step.instructions.replace(/<[^>]*>/g, ''), // strip HTML
+          distance: step.distance?.value || 0,
+          duration: step.duration?.value || 0,
+          maneuver: {
+            location: [
+              step.start_location.lng(),
+              step.start_location.lat(),
+            ],
+            type: step.maneuver || 'straight',
+          },
+        })
+      })
+    })
+
+    return steps
+  }
+
+  /**
+   * Start live ETA updates every 30 seconds
+   */
+  private startETAUpdates(): void {
+    this.etaUpdateInterval = setInterval(() => {
+      this.recalculateRoute()
+    }, 30000)
+  }
+
+  /**
+   * Stop ETA updates
+   */
+  stopETAUpdates(): void {
+    if (this.etaUpdateInterval) {
+      clearInterval(this.etaUpdateInterval)
+    }
+    if (this.deviationInterval) {
+      clearInterval(this.deviationInterval)
+    }
+  }
+
+  /**
+   * Monitor user's location and auto-reroute if deviating
+   */
+  private startDeviationMonitor(): void {
+    this.deviationInterval = setInterval(async () => {
+      if (!this.routeState.currentRoute) return
+
+      try {
+        const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject)
+        })
+
+        const userCoords: [number, number] = [
+          position.coords.longitude,
+          position.coords.latitude,
+        ]
+
+        // Check if user is within 100m of route
+        const isOnRoute = this.isLocationOnRoute(userCoords, 100)
+
+        if (!isOnRoute) {
+          this.deviationHits++
+          if (this.deviationHits >= 2) {
+            console.log('[RouteEngine] User deviated from route, rerouting...')
+            await this.rerouteFromCurrentLocation()
+            this.deviationHits = 0
+          }
+        } else {
+          this.deviationHits = 0
+          this.updateCurrentStep(userCoords)
+        }
+      } catch (error) {
+        console.error('[RouteEngine] Error in deviation monitor:', error)
+      }
+    }, 30000) // Check every 30s
+  }
+
+  /**
+   * Check if location is on route within threshold
+   */
+  private isLocationOnRoute(coords: [number, number], thresholdMeters: number): boolean {
+    if (!this.routeState.currentRoute) return false
+
+    const userLatLng = new google.maps.LatLng(coords[1], coords[0])
+
+    // Check distance to route polyline
+    for (const leg of this.routeState.currentRoute.legs) {
+      for (const step of leg.steps) {
+        const path = step.path
+        if (!path) continue
+
+        for (const point of path) {
+          const distance = google.maps.geometry.spherical.computeDistanceBetween(
+            userLatLng,
+            point
+          )
+          if (distance <= thresholdMeters) {
+            return true
+          }
+        }
+      }
+    }
+
+    return false
+  }
+
+  /**
+   * Update current step based on user location
+   */
+  private updateCurrentStep(userCoords: [number, number]): void {
+    if (!this.routeState.currentSteps) return
+
+    const userLatLng = new google.maps.LatLng(userCoords[1], userCoords[0])
+    let closestIndex = 0
+    let minDistance = Infinity
+
+    this.routeState.currentSteps.forEach((step, index) => {
+      const stepLatLng = new google.maps.LatLng(
+        step.maneuver.location[1],
+        step.maneuver.location[0]
+      )
+      const distance = google.maps.geometry.spherical.computeDistanceBetween(
+        userLatLng,
+        stepLatLng
+      )
+
+      if (distance < minDistance) {
+        minDistance = distance
+        closestIndex = index
+      }
+    })
+
+    if (closestIndex !== this.routeState.currentStepIndex) {
+      this.routeState.currentStepIndex = closestIndex
+      if (this.onStepsUpdate && this.routeState.currentSteps) {
+        this.onStepsUpdate(this.routeState.currentSteps, closestIndex)
+      }
+    }
+  }
+
+  /**
+   * Reroute from current user location
+   */
+  private async rerouteFromCurrentLocation(): Promise<void> {
+    try {
+      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject)
+      })
+
+      this.routeState.source = [position.coords.longitude, position.coords.latitude]
+      await this.recalculateRoute()
+
+      trackEvent('reroute_triggered', {
+        reason: 'deviation_detected',
+        eta_minutes: Math.round(this.routeState.currentETA || 0),
+      })
+
+      console.log('[RouteEngine] Auto-reroute completed')
+    } catch (error) {
+      console.error('[RouteEngine] Error during reroute:', error)
+    }
+  }
+
+  /**
+   * Evaluate preferences with DecisionTrace
+   */
+  async evaluatePreferencesWithTrace(baseETAMinutes: number): Promise<DecisionTrace> {
+    const preferences = getActivePreferences()
+    const trace = evaluatePrefs(preferences, baseETAMinutes)
+    this.routeState.lastDecisionTrace = trace
+    return trace
+  }
+
+  /**
+   * Clear route from map
+   */
+  clearRoute(): void {
+    this.directionsRenderer.setDirections({ routes: [] } as any)
+  }
+
+  /**
+   * Get current route state
+   */
+  getState(): RouteState {
+    return this.routeState
+  }
+}

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import MapView from '@/components/MapView'
+import MapView from '@/components/MapView-google'
 import ChatPanel from '@/components/ChatPanel'
 
 export default function Home() {

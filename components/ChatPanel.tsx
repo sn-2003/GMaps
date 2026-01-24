@@ -5,7 +5,7 @@ import SpeechRecognition from 'speech-recognition' // Declare SpeechRecognition
 
 import { useState, useRef, useEffect } from 'react'
 import { Mic, Send, ChevronDown, ChevronUp, Volume2, VolumeX } from 'lucide-react'
-import { getRouteEngine } from './MapView'
+import { getRouteEngine } from './MapView-google'
 import { speak, isSpeechEnabled, setSpeechEnabled } from '@/lib/speech'
 import {
   createPreference as createPrefFromStore,

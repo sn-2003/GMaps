@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { Search, MapPin, AlertCircle, Loader } from 'lucide-react'
-import { hybridSearch } from '@/lib/location'
+import { hybridSearch } from '@/lib/location-google'
 
 interface Destination {
   name: string
@@ -26,7 +26,7 @@ export default function DestinationSelector({
   const [isSearching, setIsSearching] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null)
-  const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || ''
+  const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
 
   useEffect(() => {
     // Debounced search
@@ -44,7 +44,7 @@ export default function DestinationSelector({
     setIsSearching(true)
     searchTimeoutRef.current = setTimeout(async () => {
       try {
-        const results = await hybridSearch(query, token, userLocation)
+        const results = await hybridSearch(query, apiKey, userLocation)
         setSuggestions(results)
         setShowSuggestions(true)
         setError(null)
@@ -61,7 +61,7 @@ export default function DestinationSelector({
         clearTimeout(searchTimeoutRef.current)
       }
     }
-  }, [query, userLocation, token])
+  }, [query, userLocation, apiKey])
 
   const handleSelectDestination = (dest: Destination) => {
     onDestinationSelect(dest)
