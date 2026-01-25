@@ -16,6 +16,7 @@ interface Destination {
 // Global reference to RouteEngine for cross-component access
 let globalRouteEngine: RouteEngine | null = null
 let googleMapsLoaded = false
+let onDestinationSetCallback: ((dest: { name: string; coords: [number, number] }) => void) | null = null
 
 export function getRouteEngine(): RouteEngine | null {
   return globalRouteEngine
@@ -26,6 +27,19 @@ export function setMapCenter(coords: [number, number], zoom: number = 12) {
     globalRouteEngine.map.setCenter({ lat: coords[1], lng: coords[0] })
     globalRouteEngine.map.setZoom(zoom)
   }
+}
+
+export function setDestinationCallback(callback: (dest: { name: string; coords: [number, number] }) => void) {
+  onDestinationSetCallback = callback
+}
+
+export function setDestinationDirect(dest: { name: string; coords: [number, number] }) {
+  console.log('[MapView] setDestinationDirect called with:', dest)
+  // Directly set the destination on the MapView component instance
+  // We need to find a way to update destCoords state
+  // Since we can't access state from here, we'll dispatch a custom event
+  const event = new CustomEvent('setDestinationDirect', { detail: dest })
+  window.dispatchEvent(event)
 }
 
 export default function MapView() {
@@ -43,6 +57,19 @@ export default function MapView() {
   const [currentStepIndex, setCurrentStepIndex] = useState<number>(0)
   const [isRouteActive, setIsRouteActive] = useState(false)
   const [isMapLoaded, setIsMapLoaded] = useState(false)
+
+  // Listen for direct destination setting from ChatPanel
+  useEffect(() => {
+    const handleSetDestinationDirect = (event: Event) => {
+      const customEvent = event as CustomEvent
+      const dest = customEvent.detail as { name: string; coords: [number, number] }
+      console.log('[MapView] Received setDestinationDirect event:', dest)
+      setDestCoords(dest.coords)
+    }
+
+    window.addEventListener('setDestinationDirect', handleSetDestinationDirect)
+    return () => window.removeEventListener('setDestinationDirect', handleSetDestinationDirect)
+  }, [])
 
   // Get user location on mount
   useEffect(() => {
@@ -168,6 +195,9 @@ export default function MapView() {
   const handleDestinationSelect = (dest: { name: string; coords: [number, number] }) => {
     setDestCoords(dest.coords)
     console.log('[MapView] Destination selected:', dest.name, dest.coords)
+    if (onDestinationSetCallback) {
+      onDestinationSetCallback(dest)
+    }
   }
 
   const handleRecenterLocation = async () => {

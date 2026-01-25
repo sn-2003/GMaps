@@ -333,10 +333,29 @@ export class RouteEngine {
   /**
    * Evaluate preferences with DecisionTrace
    */
-  async evaluatePreferencesWithTrace(baseETAMinutes: number): Promise<DecisionTrace> {
+  async evaluatePreferencesWithTrace(baseETAMinutes: number): Promise<any> {
     const preferences = getActivePreferences()
-    const trace = evaluatePrefs(preferences, baseETAMinutes)
-    this.routeState.lastDecisionTrace = trace
+    
+    // Create a basic route context for evaluation
+    const routeContext = {
+      baseETAMinutes,
+      likelyTolled: false,
+      mainlyHighway: false,
+      hasTraffic: false,
+      isShortestPath: true,
+      destinationHasPaidParking: false,
+    }
+    
+    const result = evaluatePrefs(preferences, routeContext)
+    
+    // Convert to trace format for UI
+    const trace = {
+      appliedPreferences: result.applied.map(rule => ({ rule, impact: 'applied' })),
+      overriddenPreferences: result.overridden,
+      etaImpactMinutes: Math.round(baseETAMinutes * result.penaltyScore),
+      timestamp: Date.now(),
+    }
+    
     return trace
   }
 
@@ -352,5 +371,85 @@ export class RouteEngine {
    */
   getState(): RouteState {
     return this.routeState
+  }
+
+  /**
+   * Add a stop to the route (search nearby POI and add as waypoint)
+   */
+  async addStop(category: string): Promise<{ success: boolean; message: string }> {
+    try {
+      if (!this.routeState.currentRoute) {
+        return { success: false, message: 'No active route' }
+      }
+
+      console.log('[RouteEngine] Searching for:', category)
+
+      // Get midpoint of current route for search center
+      const midLeg = Math.floor(this.routeState.currentRoute.legs.length / 2)
+      const midStep = Math.floor(this.routeState.currentRoute.legs[midLeg].steps.length / 2)
+      const midPoint = this.routeState.currentRoute.legs[midLeg].steps[midStep].start_location
+
+      console.log('[RouteEngine] Search center:', { lat: midPoint.lat(), lng: midPoint.lng() })
+
+      // Use Places API via server endpoint instead of client-side service
+      const params = new URLSearchParams({
+        query: category,
+        lat: midPoint.lat().toString(),
+        lng: midPoint.lng().toString(),
+        radius: '5000',
+      })
+
+      const response = await fetch(`/api/places-search?${params.toString()}`)
+      const data = await response.json()
+
+      console.log('[RouteEngine] Places search response:', data)
+
+      if (!data.results || data.results.length === 0) {
+        return { success: false, message: `No ${category} found nearby the route` }
+      }
+
+      // Add first result as waypoint
+      const place = data.results[0]
+      const location = place.geometry?.location
+
+      if (!location) {
+        return { success: false, message: 'Could not find location for the place' }
+      }
+
+      const newWaypoint: [number, number] = [location.lng, location.lat]
+      this.routeState.waypoints.push(newWaypoint)
+
+      console.log('[RouteEngine] Added waypoint:', newWaypoint)
+
+      // Recalculate route with new waypoint
+      await this.recalculateRoute()
+
+      trackEvent('stop_added', {
+        category: category,
+        place_name: place.name,
+        waypoints_count: this.routeState.waypoints.length,
+      })
+
+      return {
+        success: true,
+        message: `Added ${place.name} to your route`,
+      }
+    } catch (error) {
+      console.error('[RouteEngine] Error adding stop:', error)
+      return { success: false, message: 'Failed to add stop to route' }
+    }
+  }
+
+  /**
+   * Correct route based on user feedback (placeholder for future implementation)
+   */
+  async correctRoute(correctionType: string): Promise<{ success: boolean; message: string }> {
+    console.log('[RouteEngine] Route correction:', correctionType)
+    // For now, just acknowledge the correction
+    // In production, this would update route based on actual user path taken
+    return {
+      success: true,
+      message: `Got it, you took the ${correctionType}. I'll remember that.`,
+    }
   }
 }

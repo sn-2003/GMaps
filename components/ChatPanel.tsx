@@ -5,7 +5,8 @@ import SpeechRecognition from 'speech-recognition' // Declare SpeechRecognition
 
 import { useState, useRef, useEffect } from 'react'
 import { Mic, Send, ChevronDown, ChevronUp, Volume2, VolumeX } from 'lucide-react'
-import { getRouteEngine } from './MapView-google'
+import { getRouteEngine, setDestinationDirect } from './MapView-google'
+import { hybridSearch } from '@/lib/location-google'
 import { speak, isSpeechEnabled, setSpeechEnabled } from '@/lib/speech'
 import {
   createPreference as createPrefFromStore,
@@ -24,9 +25,10 @@ export interface Message {
 
 interface ChatPanelProps {
   onUserCommand?: (command: string) => void
+  onDestinationSet?: (destination: { name: string; coords: [number, number] }) => void
 }
 
-export default function ChatPanel({ onUserCommand }: ChatPanelProps) {
+export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanelProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [inputValue, setInputValue] = useState('')
   const [isListening, setIsListening] = useState(false)
@@ -124,17 +126,23 @@ export default function ChatPanel({ onUserCommand }: ChatPanelProps) {
       let assistantResponse = 'Got it. Processing your request…'
       const routeEngine = getRouteEngine()
 
-      if (parsedIntent.intent === 'add_stop' && routeEngine) {
-        try {
-          const category = parsedIntent.entities?.category || 'stop'
-          const result = await routeEngine.addStop(category)
-          assistantResponse = result.message
-          console.log('[v0] Add stop result:', result)
-        } catch (error) {
-          console.error('[v0] Error adding stop:', error)
-          assistantResponse = 'Failed to add stop to route'
+      if (parsedIntent.intent === 'add_stop') {
+        const routeEngine = getRouteEngine()
+        if (!routeEngine) {
+          assistantResponse = 'No active route. Please set a destination first.'
+        } else {
+          try {
+            const category = parsedIntent.entities?.category || parsedIntent.entities?.type || 'stop'
+            console.log('[ChatPanel] Adding stop for category:', category)
+            const result = await routeEngine.addStop(category)
+            assistantResponse = result.message
+            console.log('[ChatPanel] Add stop result:', result)
+          } catch (error) {
+            console.error('[ChatPanel] Error adding stop:', error)
+            assistantResponse = 'Failed to add stop to route. Please try again.'
+          }
         }
-      } else if (parsedIntent.intent === 'correct_route' && routeEngine) {
+      } else if (parsedIntent.intent === 'correct_route') {
         try {
           const correctionType = parsedIntent.entities?.type || 'flyover'
           const result = await routeEngine.correctRoute(correctionType)
@@ -145,7 +153,39 @@ export default function ChatPanel({ onUserCommand }: ChatPanelProps) {
           assistantResponse = 'Failed to correct route'
         }
       } else if (parsedIntent.intent === 'navigate') {
-        assistantResponse = `Navigating to ${parsedIntent.entities?.destination || 'destination'}…`
+        const destination = parsedIntent.entities?.destination
+        console.log('[ChatPanel] Navigate intent detected, destination:', destination)
+        if (destination) {
+          try {
+            assistantResponse = `Searching for ${destination}...`
+            const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
+            console.log('[ChatPanel] Starting hybrid search for:', destination)
+            const results = await hybridSearch(destination, apiKey)
+            console.log('[ChatPanel] Search results:', results)
+            
+            if (results.length > 0) {
+              const selectedDest = results[0]
+              assistantResponse = `Setting route to ${selectedDest.name}`
+              console.log('[ChatPanel] Auto-setting destination:', selectedDest)
+              
+              // Directly set the destination via global function
+              console.log('[ChatPanel] Calling setDestinationDirect with:', selectedDest)
+              setDestinationDirect(selectedDest)
+              
+              trackEvent('navigate_command', {
+                destination: selectedDest.name,
+                method: 'voice',
+              })
+            } else {
+              assistantResponse = `Could not find ${destination}. Please try a more specific location.`
+            }
+          } catch (error) {
+            console.error('[ChatPanel] Error searching destination:', error)
+            assistantResponse = `Could not find ${destination}. Please try again.`
+          }
+        } else {
+          assistantResponse = 'I need a destination to navigate to. Please say where you want to go.'
+        }
       } else if (parsedIntent.intent === 'preference') {
         // SAFETY RULE: Default to this-trip-only (temporary preference)
         // Only persist if user explicitly confirms or repeats later

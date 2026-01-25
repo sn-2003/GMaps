@@ -1,10 +1,17 @@
 import { generateObject } from 'ai'
+import { google } from '@ai-sdk/google'
 import { z } from 'zod'
 
-// Define the response schema
+// Define the response schema with explicit entity properties
 const intentSchema = z.object({
   intent: z.enum(['navigate', 'add_stop', 'correct_route', 'preference', 'unknown']),
-  entities: z.record(z.unknown()),
+  entities: z.object({
+    destination: z.string().optional(),
+    category: z.string().optional(),
+    type: z.string().optional(),
+    avoid: z.string().optional(),
+    prefer: z.string().optional(),
+  }).optional(),
   confidence: z.number().min(0).max(1),
 })
 
@@ -47,7 +54,7 @@ Examples:
 Return ONLY valid JSON.`
 
     const { object } = await generateObject({
-      model: 'openai/gpt-4o-mini',
+      model: google('gemini-2.0-flash'),
       schema: intentSchema,
       messages: [
         {
