@@ -38,21 +38,31 @@ const tools = {
 
 export async function POST(req: Request) {
   try {
-    const { command } = await req.json()
+    const { command, conversationHistory } = await req.json()
 
     if (!command || typeof command !== 'string') {
       return Response.json({ error: 'Missing or invalid command' }, { status: 400 })
     }
 
     const system = `You are a navigation copilot.
-  For navigation actions (destination, stop, correction, preference), USE TOOLS.
-  For general questions or small talk, respond directly (short, friendly, driving-safe). Never just repeat the user's words; add value.
-  If the question is informational (e.g., weather, status), give a concise helpful answer or say you cannot fetch live data yet.`
+For navigation actions (destination, stop, correction, preference), USE TOOLS.
+For general questions or small talk, respond directly (short, friendly, driving-safe). Never just repeat the user's words; add value.
+If the question is informational (e.g., weather, status), give a concise helpful answer or say you cannot fetch live data yet.
+Remember previous context from the conversation to provide better responses.`
+
+    // Build messages array with conversation history
+    const messages = [
+      ...(conversationHistory || []).map((msg: any) => ({
+        role: msg.role,
+        content: msg.content,
+      })),
+      { role: 'user' as const, content: command },
+    ]
 
     const { text, toolCalls } = await generateText({
       model: google('gemini-2.0-flash'),
       system,
-      messages: [{ role: 'user', content: command }],
+      messages,
       tools,
     })
 

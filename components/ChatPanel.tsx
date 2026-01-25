@@ -105,14 +105,23 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
     setMessages((prev) => [...prev, userMessage])
     setInputValue('')
 
-    // Call the Gemini copilot with tool calling
+    // Call the Gemini copilot with tool calling and full conversation history
     try {
+      // Convert messages to format suitable for API
+      const conversationHistory = messages.map(msg => ({
+        role: msg.role,
+        content: msg.content,
+      }))
+
       const response = await fetch('/api/assistant', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ command: commandText }),
+        body: JSON.stringify({
+          command: commandText,
+          conversationHistory,
+        }),
       })
 
       if (!response.ok) {
