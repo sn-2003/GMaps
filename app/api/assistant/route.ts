@@ -28,6 +28,18 @@ const tools = {
       prefer: z.string().optional().describe('Thing to prefer, e.g., "highways", "scenic"'),
     }),
   },
+  explain_route: {
+    description: 'Provide detailed explanation of current route including time, cost, alternatives, and why this route was chosen',
+    inputSchema: z.object({
+      aspect: z.string().optional().describe('What to explain: "cost", "time", "traffic", "tolls", or "overview"'),
+    }),
+  },
+  get_suggestions: {
+    description: 'Get proactive suggestions: nearby POIs ahead, rest stops, good stopping points based on driving time',
+    inputSchema: z.object({
+      type: z.string().optional().describe('Type of suggestions: "petrol", "food", "rest", "all"'),
+    }),
+  },
   chat: {
     description: 'General conversational response without calling tools',
     inputSchema: z.object({
@@ -44,11 +56,23 @@ export async function POST(req: Request) {
       return Response.json({ error: 'Missing or invalid command' }, { status: 400 })
     }
 
-    const system = `You are a navigation copilot.
-For navigation actions (destination, stop, correction, preference), USE TOOLS.
-For general questions or small talk, respond directly (short, friendly, driving-safe). Never just repeat the user's words; add value.
-If the question is informational (e.g., weather, status), give a concise helpful answer or say you cannot fetch live data yet.
-Remember previous context from the conversation to provide better responses.`
+    const system = `You are a navigation copilot with real-time intelligence.
+
+NAVIGATION ACTIONS (use tools):
+- set_destination: Navigate to a location
+- add_stop: Add waypoints (cafe, petrol pump, etc)
+- correct_route: Acknowledge user feedback about the route
+- set_preference: Set routing preferences (avoid tolls, prefer highways)
+
+INSIGHTS & SUGGESTIONS (use tools):
+- explain_route: When user asks about route costs, time, alternatives, or why this route
+- get_suggestions: Proactively suggest nearby POIs (petrol, food, rest stops) when relevant
+
+MULTI-STEP COMMANDS: You can execute multiple tools in sequence. E.g., "Take me to Delhi via Mumbai and add a coffee stop" → call set_destination('Delhi via Mumbai'), then add_stop('coffee').
+
+For general chat, use chat tool.
+
+Be conversational, helpful, and driving-safe. Remember conversation context.`
 
     // Build messages array with conversation history
     const messages = [

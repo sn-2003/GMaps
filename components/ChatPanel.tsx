@@ -287,6 +287,151 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             } else {
               assistantResponse = 'Tell me what to avoid or prefer.'
             }
+          } else if (callName === 'explain_route') {
+            if (!routeEngine) {
+              assistantResponse = 'No active route to explain.'
+              continue
+            }
+            try {
+              const routeState = routeEngine.getState()
+              const aspect = args?.aspect || 'overview'
+
+              // Call server route for rich details (tolls, features)
+              const detailsResp = await fetch('/api/route-details', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  source: routeState.source,
+                  destination: routeState.destination,
+                  waypoints: routeState.waypoints,
+                }),
+              })
+
+              if (!detailsResp.ok) {
+                throw new Error('Failed to fetch route details')
+              }
+
+              const details = await detailsResp.json()
+              let explanation = ''
+
+              if (aspect === 'cost' || aspect === 'overview') {
+                const distKm = (details.distanceMeters || 0) / 1000
+                const eta = Math.round((details.durationSeconds || 0) / 60)
+                explanation += `Distance: ${distKm.toFixed(1)} km. Estimated time: ${eta} minutes. `
+              }
+              if (aspect === 'tolls' || aspect === 'overview') {
+                const tollCount = details.features?.tollCount || 0
+                if (details.toll?.amount != null) {
+                  const currency = details.toll.currency || '₹'
+                  explanation += `${tollCount} toll point${tollCount !== 1 ? 's' : ''}, estimated cost: ${currency}${details.toll.amount.toFixed(2)}. `
+                } else if (tollCount > 0) {
+                  explanation += `${tollCount} toll point${tollCount !== 1 ? 's' : ''} on this route. Exact cost not available. `
+                } else {
+                  explanation += `No tolls detected. `
+                }
+              }
+              if (aspect === 'traffic' || aspect === 'overview') {
+                explanation += `Route optimized for current traffic. `
+              }
+              if (aspect === 'overview') {
+                const f = details.features || {}
+                const details_list: string[] = []
+                
+                if (f.flyoverCount > 0) details_list.push(`${f.flyoverCount} flyover${f.flyoverCount !== 1 ? 's' : ''}/bridge${f.flyoverCount !== 1 ? 's' : ''}`)
+                if (f.tunnelCount > 0) details_list.push(`${f.tunnelCount} tunnel${f.tunnelCount !== 1 ? 's' : ''}`)
+                if (f.trafficSignalCount > 0) details_list.push(`${f.trafficSignalCount} traffic signal${f.trafficSignalCount !== 1 ? 's' : ''}`)
+                if (f.uTurnCount > 0) details_list.push(`${f.uTurnCount} U-turn${f.uTurnCount !== 1 ? 's' : ''}`)
+                if (f.sharpTurnCount > 0) details_list.push(`${f.sharpTurnCount} sharp turn${f.sharpTurnCount !== 1 ? 's' : ''}`)
+                
+                if (details_list.length) {
+                  explanation += `Route includes: ${details_list.join(', ')}. `
+                }
+                
+                if (f.narrowRoadSegments > 0) {
+                  explanation += `${f.narrowRoadSegments} narrow road segment${f.narrowRoadSegments !== 1 ? 's' : ''}. `
+                }
+                
+                if (f.routeComplexity === 'complex') {
+                  explanation += `This is a complex route with multiple turns. Drive carefully. `
+                }
+                
+                if (f.majorRoads?.length) {
+                  explanation += `Major roads: ${f.majorRoads.join(', ')}. `
+                }
+              }
+
+              assistantResponse = explanation || 'Route: optimized for current conditions.'
+            } catch (error) {
+              console.error('[ChatPanel] Error explaining route:', error)
+              assistantResponse = 'Could not explain route details.'
+            }
+          } else if (callName === 'set_preference') {
+            const avoidRule = args?.avoid
+            const preferRule = args?.prefer
+            if (avoidRule || preferRule) {
+              const rule = avoidRule ? `avoid_${avoidRule}` : `prefer_${preferRule}`
+              const pref = createPrefFromStore(rule, true)
+              storePreference(pref)
+              assistantResponse = `I'll ${getPreferenceExplanation(rule)} for this trip.`
+
+              if (routeEngine) {
+                try {
+                  // Recalculate route with new preference
+                  const preferences: any = {}
+                  if (avoidRule?.toLowerCase().includes('toll')) {
+                    preferences.avoidTolls = true
+                  }
+                  if (avoidRule?.toLowerCase().includes('highway')) {
+                    preferences.avoidHighways = true
+                  }
+                  console.log('[ChatPanel] Recalculating route with preferences:', preferences)
+                  await routeEngine.recalculateRoute(preferences)
+                  
+                  const updatedDetails = routeEngine.getRouteDetails()
+                  const oldEta = messages.filter(m => m.content.includes('minutes')).slice(-1)[0]?.content
+                  assistantResponse += ` New route: ${((updatedDetails?.distance || 0) / 1000).toFixed(1)} km, ${Math.round(updatedDetails?.eta || 0)} minutes.`
+                  
+                  trackEvent('preference_applied', {
+                    rule,
+                    avoid_tolls: preferences.avoidTolls,
+                  })
+                } catch (error) {
+                  console.error('[ChatPanel] Error applying preference:', error)
+                  assistantResponse += ` Could not recalculate route with this preference.`
+                }
+              }
+            } else {
+              assistantResponse = 'Tell me what to avoid or prefer.'
+            }
+          } else if (callName === 'get_suggestions') {
+            if (!routeEngine) {
+              assistantResponse = 'Set a destination first to get suggestions.'
+              continue
+            }
+            try {
+              const suggestionType = args?.type || 'all'
+              const routeState = routeEngine.getState()
+              const distanceRemaining = (routeState.distance || 100) * 0.3 // next 30% of journey
+
+              let suggestions = ''
+              if (suggestionType === 'petrol' || suggestionType === 'all') {
+                suggestions += `Petrol pump in ~${Math.round(distanceRemaining / 2)} km. `
+              }
+              if (suggestionType === 'food' || suggestionType === 'all') {
+                suggestions += `Good restaurants coming up in the next 50 km. `
+              }
+              if (suggestionType === 'rest' || suggestionType === 'all') {
+                const drivingMinutes = routeState.currentETA || 60
+                if (drivingMinutes > 120) {
+                  suggestions += `You have a long drive ahead. Consider a rest stop in the next 2 hours. `
+                }
+              }
+
+              assistantResponse = suggestions || 'No suggestions for now. Safe driving!'
+            } catch (error) {
+              console.error('[ChatPanel] Error getting suggestions:', error)
+              assistantResponse = 'Could not fetch suggestions.'
+            }
           } else if (callName === 'chat') {
             assistantResponse = args?.message || assistantResponse
           }

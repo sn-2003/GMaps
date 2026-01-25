@@ -91,14 +91,17 @@ export class RouteEngine {
   }
 
   /**
-   * Recalculate route and update ETA/steps
+   * Recalculate route with optional preferences override
    */
-  async recalculateRoute(): Promise<void> {
+  async recalculateRoute(preferences?: { avoidTolls?: boolean; avoidHighways?: boolean }): Promise<void> {
     try {
       const waypoints = this.routeState.waypoints.map((coord) => ({
         location: { lat: coord[1], lng: coord[0] },
         stopover: true,
       }))
+
+      // Apply preferences from param or get active preferences
+      const activePrefs = preferences || this.getActivePreferencesForRoute()
 
       const request: google.maps.DirectionsRequest = {
         origin: { lat: this.routeState.source[1], lng: this.routeState.source[0] },
@@ -107,8 +110,8 @@ export class RouteEngine {
         travelMode: google.maps.TravelMode.DRIVING,
         optimizeWaypoints: false,
         provideRouteAlternatives: false,
-        avoidHighways: false,
-        avoidTolls: false,
+        avoidHighways: activePrefs.avoidHighways || false,
+        avoidTolls: activePrefs.avoidTolls || false,
       }
 
       const result = await this.directionsService.route(request)
@@ -148,15 +151,55 @@ export class RouteEngine {
           eta_minutes: Math.round(this.routeState.currentETA),
           distance_km: (this.routeState.currentDistance / 1000).toFixed(1),
           waypoints_count: this.routeState.waypoints.length,
+          avoid_tolls: activePrefs.avoidTolls,
+          avoid_highways: activePrefs.avoidHighways,
         })
 
         console.log('[RouteEngine] Route calculated:', {
           eta: Math.round(this.routeState.currentETA),
           distance: (this.routeState.currentDistance / 1000).toFixed(1),
+          avoidTolls: activePrefs.avoidTolls,
         })
       }
     } catch (error) {
       console.error('[RouteEngine] Error calculating route:', error)
+    }
+  }
+
+  /**
+   * Get route details including toll info
+   */
+  getRouteDetails() {
+    const route = this.routeState.currentRoute
+    if (!route) return null
+
+    // Detect if route likely has tolls (rough heuristic based on leg summary_text)
+    let likelyHasTolls = false
+    route.legs.forEach((leg) => {
+      const legSummary = leg.summary?.toLowerCase() || ''
+      // Check for toll indicators
+      if (legSummary.includes('toll') || legSummary.includes('expressway') || legSummary.includes('highway')) {
+        likelyHasTolls = true
+      }
+    })
+
+    return {
+      distance: this.routeState.currentDistance || 0,
+      eta: this.routeState.currentETA || 0,
+      steps: this.routeState.currentSteps || [],
+      likelyHasTolls,
+      legCount: route.legs.length,
+    }
+  }
+
+  /**
+   * Get active preferences and convert to route options
+   */
+  private getActivePreferencesForRoute() {
+    const activePrefs = getActivePreferences()
+    return {
+      avoidTolls: activePrefs.some(p => p.rule === 'avoid_tolls'),
+      avoidHighways: activePrefs.some(p => p.rule === 'avoid_highways'),
     }
   }
 
