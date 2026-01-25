@@ -105,9 +105,9 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
     setMessages((prev) => [...prev, userMessage])
     setInputValue('')
 
-    // Call the intent parser API
+    // Call the Gemini copilot with tool calling
     try {
-      const response = await fetch('/api/parse-intent', {
+      const response = await fetch('/api/assistant', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -119,117 +119,168 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         throw new Error(`API error: ${response.statusText}`)
       }
 
-      const parsedIntent = await response.json()
-      console.log('[v0] Intent parsing result:', parsedIntent)
+      const { toolCalls, text } = await response.json()
+      console.log('[copilot] toolCalls:', toolCalls, 'text:', text)
 
-      // Handle route modifications based on intent
-      let assistantResponse = 'Got it. Processing your request…'
+      const textTrimmed = typeof text === 'string' ? text.trim() : ''
+      let assistantResponse = textTrimmed || 'Done.'
       const routeEngine = getRouteEngine()
 
-      if (parsedIntent.intent === 'add_stop') {
-        const routeEngine = getRouteEngine()
-        if (!routeEngine) {
-          assistantResponse = 'No active route. Please set a destination first.'
-        } else {
-          try {
-            const category = parsedIntent.entities?.category || parsedIntent.entities?.type || 'stop'
-            console.log('[ChatPanel] Adding stop for category:', category)
-            const result = await routeEngine.addStop(category)
-            assistantResponse = result.message
-            console.log('[ChatPanel] Add stop result:', result)
-          } catch (error) {
-            console.error('[ChatPanel] Error adding stop:', error)
-            assistantResponse = 'Failed to add stop to route. Please try again.'
-          }
-        }
-      } else if (parsedIntent.intent === 'correct_route') {
+      // Fallback only when no tools AND no text (so normal chats stay as-is)
+      if (!toolCalls?.length && !textTrimmed) {
+        console.warn('[copilot] No tool calls or text returned, falling back to legacy intent parser')
         try {
-          const correctionType = parsedIntent.entities?.type || 'flyover'
-          const result = await routeEngine.correctRoute(correctionType)
-          assistantResponse = result.message
-          console.log('[v0] Correct route result:', result)
-        } catch (error) {
-          console.error('[v0] Error correcting route:', error)
-          assistantResponse = 'Failed to correct route'
-        }
-      } else if (parsedIntent.intent === 'navigate') {
-        const destination = parsedIntent.entities?.destination
-        console.log('[ChatPanel] Navigate intent detected, destination:', destination)
-        if (destination) {
-          try {
-            assistantResponse = `Searching for ${destination}...`
-            const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
-            console.log('[ChatPanel] Starting hybrid search for:', destination)
-            const results = await hybridSearch(destination, apiKey)
-            console.log('[ChatPanel] Search results:', results)
-            
-            if (results.length > 0) {
-              const selectedDest = results[0]
-              assistantResponse = `Setting route to ${selectedDest.name}`
-              console.log('[ChatPanel] Auto-setting destination:', selectedDest)
-              
-              // Directly set the destination via global function
-              console.log('[ChatPanel] Calling setDestinationDirect with:', selectedDest)
-              setDestinationDirect(selectedDest)
-              
-              trackEvent('navigate_command', {
-                destination: selectedDest.name,
-                method: 'voice',
-              })
-            } else {
-              assistantResponse = `Could not find ${destination}. Please try a more specific location.`
-            }
-          } catch (error) {
-            console.error('[ChatPanel] Error searching destination:', error)
-            assistantResponse = `Could not find ${destination}. Please try again.`
-          }
-        } else {
-          assistantResponse = 'I need a destination to navigate to. Please say where you want to go.'
-        }
-      } else if (parsedIntent.intent === 'preference') {
-        // SAFETY RULE: Default to this-trip-only (temporary preference)
-        // Only persist if user explicitly confirms or repeats later
-        const avoidRule = parsedIntent.entities?.avoid
-        const preferRule = parsedIntent.entities?.prefer
+          const legacyResp = await fetch('/api/parse-intent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: commandText }),
+          })
+          if (legacyResp.ok) {
+            const parsedIntent = await legacyResp.json()
+            console.log('[copilot] Legacy intent result:', parsedIntent)
 
-        if (avoidRule || preferRule) {
-          const rule = avoidRule ? `avoid_${avoidRule}` : `prefer_${preferRule}`
-          
-          // Create as TEMPORARY preference (isTemporary=true)
-          const pref = createPrefFromStore(rule, true)
-          storePreference(pref)
-
-          const description = getPreferenceExplanation(rule)
-          // Safe phrasing while driving: short, non-intrusive
-          assistantResponse = `I'll ${description} for this trip.`
-
-          // If route exists, evaluate preferences and show impact
-          if (routeEngine) {
-            try {
-              const currentETA = routeEngine.getState().currentETA || 30 // default 30min
-              const trace = await routeEngine.evaluatePreferencesWithTrace(currentETA)
-              
-              if (trace.etaImpactMinutes > 0) {
-                assistantResponse += ` This may add about ${trace.etaImpactMinutes} minutes to your trip.`
+            if (parsedIntent.intent === 'navigate') {
+              const destination = parsedIntent.entities?.destination
+              if (destination) {
+                assistantResponse = `Searching for ${destination}...`
+                const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
+                const results = await hybridSearch(destination, apiKey)
+                if (results.length > 0) {
+                  const selectedDest = results[0]
+                  assistantResponse = `Setting route to ${selectedDest.name}`
+                  setDestinationDirect(selectedDest)
+                  trackEvent('navigate_command', { destination: selectedDest.name, method: 'legacy_intent' })
+                } else {
+                  assistantResponse = `Could not find ${destination}. Try a more specific place name.`
+                }
+              } else {
+                assistantResponse = 'I need a destination to navigate to.'
               }
-              
-              if (trace.overriddenPreferences.length > 0) {
-                const overridden = trace.overriddenPreferences[0]
-                assistantResponse += ` Note: The current route overrides "${overridden.rule}" due to ${overridden.reason}.`
-                trackEvent('override_shown', {
-                  rule: overridden.rule,
-                  reason: overridden.reason,
-                  eta_impact_minutes: trace.etaImpactMinutes,
+            } else if (parsedIntent.intent === 'add_stop') {
+              if (!routeEngine) {
+                assistantResponse = 'No active route. Please set a destination first.'
+              } else {
+                const category = parsedIntent.entities?.category || parsedIntent.entities?.type || 'stop'
+                try {
+                  const result = await routeEngine.addStop(category)
+                  assistantResponse = result.message
+                } catch (error) {
+                  console.error('[ChatPanel] Error adding stop (legacy):', error)
+                  assistantResponse = 'Failed to add stop. Please try again.'
+                }
+              }
+            } else if (parsedIntent.intent === 'correct_route') {
+              const correctionType = parsedIntent.entities?.type || 'flyover'
+              try {
+                const result = await routeEngine?.correctRoute(correctionType)
+                assistantResponse = result?.message || 'Adjusted the route.'
+              } catch (error) {
+                console.error('[ChatPanel] Error correcting route (legacy):', error)
+                assistantResponse = 'Failed to correct route.'
+              }
+            } else if (parsedIntent.intent === 'preference') {
+              const avoidRule = parsedIntent.entities?.avoid
+              const preferRule = parsedIntent.entities?.prefer
+              if (avoidRule || preferRule) {
+                const rule = avoidRule ? `avoid_${avoidRule}` : `prefer_${preferRule}`
+                const pref = createPrefFromStore(rule, true)
+                storePreference(pref)
+                assistantResponse = `I'll ${getPreferenceExplanation(rule)} for this trip.`
+              }
+            }
+          }
+        } catch (fallbackErr) {
+          console.error('[copilot] Legacy intent fallback failed:', fallbackErr)
+        }
+      }
+
+      if (toolCalls?.length) {
+        for (const call of toolCalls) {
+          const callName = (call as any).name ?? (call as any).toolName
+          const args: any = (call as any).args ?? (call as any).input ?? (call as any).parameters
+
+          if (callName === 'set_destination') {
+            const destination = args?.destination
+            if (!destination) {
+              assistantResponse = 'I need a destination to navigate to.'
+              continue
+            }
+            try {
+              assistantResponse = `Searching for ${destination}...`
+              const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
+              const results = await hybridSearch(destination, apiKey)
+              if (results.length > 0) {
+                const selectedDest = results[0]
+                assistantResponse = `Setting route to ${selectedDest.name}`
+                setDestinationDirect(selectedDest)
+                trackEvent('navigate_command', {
+                  destination: selectedDest.name,
+                  method: 'gemini_tool',
                 })
+              } else {
+                assistantResponse = `Could not find ${destination}. Try a more specific place name.`
               }
             } catch (error) {
-              console.error('[v0] Error evaluating preferences:', error)
+              console.error('[ChatPanel] Error searching destination:', error)
+              assistantResponse = `Could not find ${destination}. Please try again.`
             }
-          }
+          } else if (callName === 'add_stop') {
+            const category = args?.category || 'stop'
+            if (!routeEngine) {
+              assistantResponse = 'No active route. Please set a destination first.'
+              continue
+            }
+            try {
+              const result = await routeEngine.addStop(category)
+              assistantResponse = result.message
+            } catch (error) {
+              console.error('[ChatPanel] Error adding stop:', error)
+              assistantResponse = 'Failed to add stop. Please try again.'
+            }
+          } else if (callName === 'correct_route') {
+            const correctionType = args?.type || 'flyover'
+            try {
+              const result = await routeEngine?.correctRoute(correctionType)
+              assistantResponse = result?.message || 'Adjusted the route.'
+            } catch (error) {
+              console.error('[ChatPanel] Error correcting route:', error)
+              assistantResponse = 'Failed to correct route.'
+            }
+          } else if (callName === 'set_preference') {
+            const avoidRule = args?.avoid
+            const preferRule = args?.prefer
+            if (avoidRule || preferRule) {
+              const rule = avoidRule ? `avoid_${avoidRule}` : `prefer_${preferRule}`
+              const pref = createPrefFromStore(rule, true)
+              storePreference(pref)
+              assistantResponse = `I'll ${getPreferenceExplanation(rule)} for this trip.`
 
-          console.log('[v0] Temporary preference created:', pref)
-        } else {
-          assistantResponse = 'I understood you want to set a preference, but I need more details.'
+              if (routeEngine) {
+                try {
+                  const currentETA = routeEngine.getState().currentETA || 30
+                  const trace = await routeEngine.evaluatePreferencesWithTrace(currentETA)
+                  if (trace.etaImpactMinutes > 0) {
+                    assistantResponse += ` This may add about ${trace.etaImpactMinutes} minutes.`
+                  }
+                  if (trace.overriddenPreferences.length > 0) {
+                    const overridden = trace.overriddenPreferences[0]
+                    assistantResponse += ` Note: overrides "${overridden.rule}" due to ${overridden.reason}.`
+                    trackEvent('override_shown', {
+                      rule: overridden.rule,
+                      reason: overridden.reason,
+                      eta_impact_minutes: trace.etaImpactMinutes,
+                    })
+                  }
+                } catch (error) {
+                  console.error('[ChatPanel] Error evaluating preferences:', error)
+                }
+              }
+            } else {
+              assistantResponse = 'Tell me what to avoid or prefer.'
+            }
+          } else if (callName === 'chat') {
+            assistantResponse = args?.message || assistantResponse
+          }
         }
       }
 
