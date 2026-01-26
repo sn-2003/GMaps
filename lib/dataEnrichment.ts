@@ -423,15 +423,45 @@ async function getSpeedLimitData(route: google.maps.DirectionsRoute): Promise<{
 
 /**
  * Get POIs near route and destination
+ * NOW USES GOOGLE PLACES API (NEW)
  */
 async function getNearbyPOIs(
   route: google.maps.DirectionsRoute,
   destination: [number, number]
 ): Promise<EnrichedPOI[]> {
-  // In production: Call Google Places API
-  // For now: Return empty
-  
-  return []
+  try {
+    // Search for common POI types along the route
+    const routePath = route.overview_path || []
+    const midIndex = Math.floor(routePath.length / 2)
+    const midPoint = routePath[midIndex]
+    
+    if (!midPoint) return []
+    
+    const searchCenter: [number, number] = [midPoint.lng(), midPoint.lat()]
+    
+    // Parallel search for different POI types
+    const [restaurants, fuel, hotels] = await Promise.all([
+      searchPlacesNew(searchCenter, 'restaurant', 10000),
+      searchPlacesNew(searchCenter, 'gas_station', 10000),
+      searchPlacesNew(searchCenter, 'hotel', 10000),
+    ])
+    
+    // Combine and sort by rating
+    const allPOIs = [...restaurants, ...fuel, ...hotels]
+      .sort((a, b) => b.rating - a.rating)
+      .slice(0, 20) // Top 20 POIs
+    
+    console.log(`[dataEnrichment] Found ${allPOIs.length} POIs:`, {
+      restaurants: restaurants.length,
+      fuel: fuel.length,
+      hotels: hotels.length,
+    })
+    
+    return allPOIs
+  } catch (error) {
+    console.error('[dataEnrichment] Failed to get POIs:', error)
+    return []
+  }
 }
 
 /**

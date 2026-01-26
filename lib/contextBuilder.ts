@@ -120,7 +120,17 @@ export async function buildNavigationContext(
           incidents: enrichedData.roadIncidents.length,
           traffic: enrichedData.trafficData.currentLevel,
           weather: enrichedData.weatherConditions.condition,
+          pois: enrichedData.nearbyPOIs.length,
         })
+        
+        // Display POIs on map if available
+        if (enrichedData.nearbyPOIs.length > 0 && typeof window !== 'undefined') {
+          const displayPOIs = (window as any).displayPOIMarkers
+          if (displayPOIs) {
+            displayPOIs(enrichedData.nearbyPOIs)
+            console.log(`[contextBuilder] Displayed ${enrichedData.nearbyPOIs.length} POIs on map`)
+          }
+        }
       } catch (error) {
         console.error('[contextBuilder] Failed to enrich route:', error)
       }

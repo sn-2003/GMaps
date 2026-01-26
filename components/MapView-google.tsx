@@ -48,6 +48,7 @@ export default function MapView() {
   const mapContainer = useRef<HTMLDivElement>(null)
   const map = useRef<google.maps.Map | null>(null)
   const currentLocationMarker = useRef<google.maps.Marker | null>(null)
+  const poiMarkers = useRef<google.maps.Marker[]>([]) // POI markers from Places API
   const [sourceCoords, setSourceCoords] = useState<[number, number] | null>(null)
   const [destCoords, setDestCoords] = useState<[number, number] | null>(null)
   const [isLoadingLocation, setIsLoadingLocation] = useState(true)
@@ -269,6 +270,64 @@ export default function MapView() {
 
     console.log('[MapView] Glowing marker added')
   }
+  
+  // Function to display POI markers from enriched route data
+  const displayPOIMarkers = (pois: Array<{ name: string; location: [number, number]; type: string; rating: number; openNow: boolean }>) => {
+    if (!map.current) return
+    
+    // Clear existing POI markers
+    poiMarkers.current.forEach(marker => marker.setMap(null))
+    poiMarkers.current = []
+    
+    console.log(`[MapView] Displaying ${pois.length} POI markers`)
+    
+    // Add new POI markers
+    pois.forEach(poi => {
+      const marker = new google.maps.Marker({
+        position: { lat: poi.location[1], lng: poi.location[0] },
+        map: map.current!,
+        title: `${poi.name} (${poi.rating.toFixed(1)}⭐)`,
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: 8,
+          fillColor: poi.type === 'gas_station' ? '#FFA500' : poi.type === 'restaurant' ? '#FF4444' : '#4285F4',
+          fillOpacity: 0.8,
+          strokeColor: '#ffffff',
+          strokeWeight: 2,
+        },
+        zIndex: 100,
+      })
+      
+      // Add info window
+      const infoWindow = new google.maps.InfoWindow({
+        content: `
+          <div style="padding: 8px; max-width: 200px;">
+            <h3 style="margin: 0 0 4px 0; font-size: 14px; font-weight: 600;">${poi.name}</h3>
+            <p style="margin: 0; font-size: 12px; color: #666;">
+              ⭐ ${poi.rating.toFixed(1)} | ${poi.openNow ? '🟢 Open' : '🔴 Closed'}
+            </p>
+            <p style="margin: 4px 0 0 0; font-size: 11px; color: #888;">
+              ${poi.type.replace('_', ' ')}
+            </p>
+          </div>
+        `,
+      })
+      
+      marker.addListener('click', () => {
+        infoWindow.open(map.current!, marker)
+      })
+      
+      poiMarkers.current.push(marker)
+    })
+  }
+  
+  // Expose displayPOIMarkers globally for ChatPanel to call
+  useEffect(() => {
+    ;(window as any).displayPOIMarkers = displayPOIMarkers
+    return () => {
+      delete (window as any).displayPOIMarkers
+    }
+  }, [])
 
   const handleExitDirections = () => {
     setDestCoords(null)
