@@ -49,6 +49,11 @@ export default function MapView() {
   const map = useRef<google.maps.Map | null>(null)
   const currentLocationMarker = useRef<google.maps.Marker | null>(null)
   const poiMarkers = useRef<google.maps.Marker[]>([]) // POI markers from Places API
+  const tollMarkers = useRef<google.maps.Marker[]>([])
+  const cameraMarkers = useRef<google.maps.Marker[]>([])
+  const trafficLayer = useRef<google.maps.TrafficLayer | null>(null)
+  const airQualityOverlay = useRef<google.maps.Polygon | null>(null)
+  const routePolyline = useRef<google.maps.Polyline | null>(null)
   const [sourceCoords, setSourceCoords] = useState<[number, number] | null>(null)
   const [destCoords, setDestCoords] = useState<[number, number] | null>(null)
   const [isLoadingLocation, setIsLoadingLocation] = useState(true)
@@ -60,6 +65,11 @@ export default function MapView() {
   const [currentStepIndex, setCurrentStepIndex] = useState<number>(0)
   const [isRouteActive, setIsRouteActive] = useState(false)
   const [isMapLoaded, setIsMapLoaded] = useState(false)
+  const [showTrafficLayer, setShowTrafficLayer] = useState(true)
+  const [showLegend, setShowLegend] = useState(false)
+  const [enrichedData, setEnrichedData] = useState<any>(null)
+  const [weatherInfo, setWeatherInfo] = useState<string>('')
+  const [airQualityInfo, setAirQualityInfo] = useState<{ aqi: number; level: string } | null>(null)
 
   // Listen for direct destination setting from ChatPanel
   useEffect(() => {
@@ -130,14 +140,35 @@ export default function MapView() {
         map.current = new google.maps.Map(mapContainer.current!, {
           center: { lat: sourceCoords[1], lng: sourceCoords[0] },
           zoom: 14,
-          mapTypeControl: false,
-          fullscreenControl: false,
+          mapTypeControl: true,
+          mapTypeControlOptions: {
+            style: google.maps.MapTypeControlStyle.DROPDOWN_MENU,
+            position: google.maps.ControlPosition.TOP_RIGHT,
+            mapTypeIds: ['roadmap', 'satellite', 'hybrid'],
+          },
+          fullscreenControl: true,
           streetViewControl: false,
           zoomControl: true,
+          zoomControlOptions: {
+            position: google.maps.ControlPosition.RIGHT_BOTTOM,
+          },
+          styles: [
+            {
+              featureType: 'poi',
+              elementType: 'labels',
+              stylers: [{ visibility: 'off' }],
+            },
+          ],
         })
 
         console.log('[MapView] Google Maps initialized')
         setIsMapLoaded(true)
+
+        // Add traffic layer
+        trafficLayer.current = new google.maps.TrafficLayer()
+        if (showTrafficLayer) {
+          trafficLayer.current.setMap(map.current)
+        }
 
         // Add glowing current location marker
         addGlowingMarker(sourceCoords)
@@ -271,6 +302,95 @@ export default function MapView() {
     console.log('[MapView] Glowing marker added')
   }
   
+  // Display toll plaza markers
+  const displayTollMarkers = (tolls: Array<{ name: string; location: [number, number]; cost: number }>) => {
+    if (!map.current) return
+    
+    // Clear existing toll markers
+    tollMarkers.current.forEach(marker => marker.setMap(null))
+    tollMarkers.current = []
+    
+    tolls.forEach(toll => {
+      const marker = new google.maps.Marker({
+        position: { lat: toll.location[1], lng: toll.location[0] },
+        map: map.current!,
+        title: toll.name,
+        icon: {
+          url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`
+            <svg width="32" height="32" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="16" cy="16" r="14" fill="#FFD700" stroke="#B8860B" stroke-width="2"/>
+              <text x="16" y="21" font-family="Arial" font-size="16" font-weight="bold" text-anchor="middle" fill="#000">₹</text>
+            </svg>
+          `),
+          scaledSize: new google.maps.Size(32, 32),
+        },
+        zIndex: 200,
+      })
+      
+      const infoWindow = new google.maps.InfoWindow({
+        content: `
+          <div style="padding: 8px;">
+            <h3 style="margin: 0 0 4px 0; font-size: 14px; font-weight: 600;">${toll.name}</h3>
+            <p style="margin: 0; font-size: 13px; color: #000; font-weight: 500;">₹${toll.cost}</p>
+          </div>
+        `,
+      })
+      
+      marker.addListener('click', () => {
+        infoWindow.open(map.current!, marker)
+      })
+      
+      tollMarkers.current.push(marker)
+    })
+    
+    console.log(`[MapView] Displayed ${tolls.length} toll markers`)
+  }
+  
+  // Display speed camera markers
+  const displayCameraMarkers = (cameras: Array<{ location: [number, number]; speedLimit: number }>) => {
+    if (!map.current) return
+    
+    // Clear existing camera markers
+    cameraMarkers.current.forEach(marker => marker.setMap(null))
+    cameraMarkers.current = []
+    
+    cameras.forEach(camera => {
+      const marker = new google.maps.Marker({
+        position: { lat: camera.location[1], lng: camera.location[0] },
+        map: map.current!,
+        title: `Speed Camera (${camera.speedLimit} km/h)`,
+        icon: {
+          url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`
+            <svg width="28" height="28" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="14" cy="14" r="12" fill="#FF0000" stroke="#ffffff" stroke-width="2"/>
+              <rect x="9" y="9" width="10" height="7" rx="1" fill="#ffffff"/>
+              <circle cx="14" cy="12" r="2" fill="#FF0000"/>
+            </svg>
+          `),
+          scaledSize: new google.maps.Size(28, 28),
+        },
+        zIndex: 150,
+      })
+      
+      const infoWindow = new google.maps.InfoWindow({
+        content: `
+          <div style="padding: 8px;">
+            <h3 style="margin: 0 0 4px 0; font-size: 14px; font-weight: 600;">⚠️ Speed Camera</h3>
+            <p style="margin: 0; font-size: 12px; color: #666;">Speed Limit: ${camera.speedLimit} km/h</p>
+          </div>
+        `,
+      })
+      
+      marker.addListener('click', () => {
+        infoWindow.open(map.current!, marker)
+      })
+      
+      cameraMarkers.current.push(marker)
+    })
+    
+    console.log(`[MapView] Displayed ${cameras.length} camera markers`)
+  }
+  
   // Function to display POI markers from enriched route data
   const displayPOIMarkers = (pois: Array<{ name: string; location: [number, number]; type: string; rating: number; openNow: boolean }>) => {
     if (!map.current) return
@@ -281,21 +401,41 @@ export default function MapView() {
     
     console.log(`[MapView] Displaying ${pois.length} POI markers`)
     
+    // POI icon configuration
+    const getPoiIcon = (type: string) => {
+      const icons: Record<string, { color: string; emoji: string }> = {
+        restaurant: { color: '#FF4444', emoji: '🍴' },
+        gas_station: { color: '#FFA500', emoji: '⛽' },
+        hotel: { color: '#4285F4', emoji: '🏨' },
+        cafe: { color: '#8B4513', emoji: '☕' },
+        parking: { color: '#666666', emoji: '🅿️' },
+        hospital: { color: '#FF0000', emoji: '🏥' },
+        pharmacy: { color: '#00FF00', emoji: '💊' },
+        atm: { color: '#FFD700', emoji: '💰' },
+      }
+      
+      const config = icons[type] || { color: '#888888', emoji: '📍' }
+      
+      return {
+        url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`
+          <svg width="36" height="36" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="18" cy="18" r="14" fill="${config.color}" stroke="#ffffff" stroke-width="3" opacity="0.9"/>
+            <text x="18" y="23" font-size="16" text-anchor="middle">${config.emoji}</text>
+          </svg>
+        `),
+        scaledSize: new google.maps.Size(36, 36),
+      }
+    }
+    
     // Add new POI markers
     pois.forEach(poi => {
       const marker = new google.maps.Marker({
         position: { lat: poi.location[1], lng: poi.location[0] },
         map: map.current!,
         title: `${poi.name} (${poi.rating.toFixed(1)}⭐)`,
-        icon: {
-          path: google.maps.SymbolPath.CIRCLE,
-          scale: 8,
-          fillColor: poi.type === 'gas_station' ? '#FFA500' : poi.type === 'restaurant' ? '#FF4444' : '#4285F4',
-          fillOpacity: 0.8,
-          strokeColor: '#ffffff',
-          strokeWeight: 2,
-        },
+        icon: getPoiIcon(poi.type),
         zIndex: 100,
+        animation: google.maps.Animation.DROP,
       })
       
       // Add info window
@@ -321,11 +461,68 @@ export default function MapView() {
     })
   }
   
-  // Expose displayPOIMarkers globally for ChatPanel to call
+  // Display air quality overlay
+  const displayAirQualityOverlay = (aqi: number, bounds: google.maps.LatLngBounds) => {
+    if (!map.current) return
+    
+    // Clear existing overlay
+    if (airQualityOverlay.current) {
+      airQualityOverlay.current.setMap(null)
+    }
+    
+    // Color based on AQI
+    const getAQIColor = (aqi: number) => {
+      if (aqi <= 50) return '#00E400' // Good
+      if (aqi <= 100) return '#FFFF00' // Moderate
+      if (aqi <= 150) return '#FF7E00' // Unhealthy for Sensitive
+      if (aqi <= 200) return '#FF0000' // Unhealthy
+      if (aqi <= 300) return '#8F3F97' // Very Unhealthy
+      return '#7E0023' // Hazardous
+    }
+    
+    const getAQILevel = (aqi: number) => {
+      if (aqi <= 50) return 'Good'
+      if (aqi <= 100) return 'Moderate'
+      if (aqi <= 150) return 'Unhealthy for Sensitive'
+      if (aqi <= 200) return 'Unhealthy'
+      if (aqi <= 300) return 'Very Unhealthy'
+      return 'Hazardous'
+    }
+    
+    const ne = bounds.getNorthEast()
+    const sw = bounds.getSouthWest()
+    
+    airQualityOverlay.current = new google.maps.Polygon({
+      paths: [
+        { lat: ne.lat(), lng: ne.lng() },
+        { lat: ne.lat(), lng: sw.lng() },
+        { lat: sw.lat(), lng: sw.lng() },
+        { lat: sw.lat(), lng: ne.lng() },
+      ],
+      strokeColor: getAQIColor(aqi),
+      strokeOpacity: 0.6,
+      strokeWeight: 2,
+      fillColor: getAQIColor(aqi),
+      fillOpacity: 0.15,
+      map: map.current,
+      zIndex: 1,
+    })
+    
+    setAirQualityInfo({ aqi, level: getAQILevel(aqi) })
+    console.log(`[MapView] Air quality overlay: AQI ${aqi} (${getAQILevel(aqi)})`)
+  }
+  
+  // Expose functions globally for ChatPanel to call
   useEffect(() => {
     ;(window as any).displayPOIMarkers = displayPOIMarkers
+    ;(window as any).displayTollMarkers = displayTollMarkers
+    ;(window as any).displayCameraMarkers = displayCameraMarkers
+    ;(window as any).displayAirQualityOverlay = displayAirQualityOverlay
     return () => {
       delete (window as any).displayPOIMarkers
+      delete (window as any).displayTollMarkers
+      delete (window as any).displayCameraMarkers
+      delete (window as any).displayAirQualityOverlay
     }
   }, [])
 
@@ -365,20 +562,57 @@ export default function MapView() {
         </div>
       )}
 
-      {/* Current location button */}
+      {/* Map controls */}
       {!isLoadingLocation && sourceCoords && (
-        <button
-          onClick={handleRecenterLocation}
-          disabled={isRecenteringLocation}
-          className="absolute bottom-24 right-4 z-30 flex items-center justify-center w-12 h-12 bg-white border border-gray-200 rounded-lg shadow-lg hover:shadow-xl transition-all disabled:opacity-50"
-          aria-label="Current location"
-        >
-          {isRecenteringLocation ? (
-            <Loader size={20} className="text-gray-600 animate-spin" />
-          ) : (
-            <MapPin size={20} className="text-gray-600" />
-          )}
-        </button>
+        <div className="absolute bottom-24 right-4 z-30 flex flex-col gap-2">
+          {/* Traffic layer toggle */}
+          <button
+            onClick={() => {
+              const newState = !showTrafficLayer
+              setShowTrafficLayer(newState)
+              if (trafficLayer.current) {
+                trafficLayer.current.setMap(newState ? map.current : null)
+              }
+            }}
+            className={`flex items-center justify-center w-12 h-12 border border-gray-200 rounded-lg shadow-lg hover:shadow-xl transition-all ${
+              showTrafficLayer ? 'bg-blue-500 text-white' : 'bg-white text-gray-600'
+            }`}
+            aria-label="Toggle traffic"
+            title="Traffic Layer"
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+            </svg>
+          </button>
+          
+          {/* Legend toggle */}
+          <button
+            onClick={() => setShowLegend(!showLegend)}
+            className={`flex items-center justify-center w-12 h-12 border border-gray-200 rounded-lg shadow-lg hover:shadow-xl transition-all ${
+              showLegend ? 'bg-purple-500 text-white' : 'bg-white text-gray-600'
+            }`}
+            aria-label="Toggle legend"
+            title="Legend"
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+          
+          {/* Current location button */}
+          <button
+            onClick={handleRecenterLocation}
+            disabled={isRecenteringLocation}
+            className="flex items-center justify-center w-12 h-12 bg-white border border-gray-200 rounded-lg shadow-lg hover:shadow-xl transition-all disabled:opacity-50"
+            aria-label="Current location"
+          >
+            {isRecenteringLocation ? (
+              <Loader size={20} className="text-gray-600 animate-spin" />
+            ) : (
+              <MapPin size={20} className="text-gray-600" />
+            )}
+          </button>
+        </div>
       )}
 
       {/* Loading state */}
@@ -425,9 +659,83 @@ export default function MapView() {
         </div>
       )}
 
+      {/* Legend Panel */}
+      {showLegend && isMapLoaded && (
+        <div className="absolute top-20 left-4 z-30 bg-card border border-border rounded-lg shadow-xl p-4 max-w-xs">
+          <h3 className="text-sm font-bold mb-3 flex items-center gap-2">
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+            </svg>
+            Map Legend
+          </h3>
+          
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center gap-2">
+              <div className="w-3 h-3 rounded-full bg-blue-500 border-2 border-white"></div>
+              <span>Your Location</span>
+            </div>
+            
+            <div className="border-t border-border my-2"></div>
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase">Places</p>
+            
+            <div className="flex items-center gap-2">
+              <span className="text-base">🍴</span>
+              <span>Restaurants</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-base">⛽</span>
+              <span>Gas Stations</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-base">🏨</span>
+              <span>Hotels</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-base">☕</span>
+              <span>Cafes</span>
+            </div>
+            
+            <div className="border-t border-border my-2"></div>
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase">Road Features</p>
+            
+            <div className="flex items-center gap-2">
+              <span className="text-base">₹</span>
+              <span>Toll Plazas</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-base">⚠️</span>
+              <span>Speed Cameras</span>
+            </div>
+            
+            {airQualityInfo && (
+              <>
+                <div className="border-t border-border my-2"></div>
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase">Air Quality</p>
+                <div className="flex items-center gap-2">
+                  <div className="w-3 h-3 rounded" style={{ 
+                    backgroundColor: airQualityInfo.aqi <= 50 ? '#00E400' : 
+                                   airQualityInfo.aqi <= 100 ? '#FFFF00' : 
+                                   airQualityInfo.aqi <= 150 ? '#FF7E00' : '#FF0000' 
+                  }}></div>
+                  <span>AQI {airQualityInfo.aqi} - {airQualityInfo.level}</span>
+                </div>
+              </>
+            )}
+            
+            {weatherInfo && (
+              <>
+                <div className="border-t border-border my-2"></div>
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase">Weather</p>
+                <div className="text-xs">{weatherInfo}</div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* ETA Display */}
       {currentETA && currentDistance && (
-        <div className="absolute top-20 left-4 z-30 bg-card border border-border rounded-lg shadow-lg px-4 py-2">
+        <div className="absolute top-20 right-20 z-30 bg-card border border-border rounded-lg shadow-lg px-4 py-2">
           <div className="flex items-center gap-3">
             <div>
               <p className="text-xs text-muted-foreground">ETA</p>

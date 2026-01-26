@@ -123,12 +123,77 @@ export async function buildNavigationContext(
           pois: enrichedData.nearbyPOIs.length,
         })
         
-        // Display POIs on map if available
-        if (enrichedData.nearbyPOIs.length > 0 && typeof window !== 'undefined') {
-          const displayPOIs = (window as any).displayPOIMarkers
-          if (displayPOIs) {
-            displayPOIs(enrichedData.nearbyPOIs)
-            console.log(`[contextBuilder] Displayed ${enrichedData.nearbyPOIs.length} POIs on map`)
+        // Display all visual enhancements on map
+        if (typeof window !== 'undefined') {
+          // Display POI markers
+          if (enrichedData.nearbyPOIs.length > 0) {
+            const displayPOIs = (window as any).displayPOIMarkers
+            if (displayPOIs) {
+              displayPOIs(enrichedData.nearbyPOIs)
+              console.log(`[contextBuilder] Displayed ${enrichedData.nearbyPOIs.length} POIs on map`)
+            }
+          }
+          
+          // Display toll plaza markers
+          if (enrichedData.tollPlazas.length > 0) {
+            const displayTolls = (window as any).displayTollMarkers
+            if (displayTolls) {
+              const tollsForMap = enrichedData.tollPlazas.map(toll => ({
+                name: toll.name,
+                location: toll.location,
+                cost: toll.cost
+              }))
+              displayTolls(tollsForMap)
+              console.log(`[contextBuilder] Displayed ${tollsForMap.length} toll markers`)
+            }
+          }
+          
+          // Display speed camera markers
+          if (enrichedData.speedCameras.length > 0) {
+            const displayCameras = (window as any).displayCameraMarkers
+            if (displayCameras) {
+              const camerasForMap = enrichedData.speedCameras.map(cam => ({
+                location: cam.location,
+                speedLimit: cam.speedLimit
+              }))
+              displayCameras(camerasForMap)
+              console.log(`[contextBuilder] Displayed ${camerasForMap.length} camera markers`)
+            }
+          }
+          
+          // Display air quality overlay if available
+          if (enrichedData.airQuality && state.currentRoute && (window as any).google?.maps) {
+            const displayAirQuality = (window as any).displayAirQualityOverlay
+            if (displayAirQuality) {
+              // Create bounds around route
+              const bounds = new (window as any).google.maps.LatLngBounds()
+              bounds.extend(new (window as any).google.maps.LatLng(state.source[1], state.source[0]))
+              bounds.extend(new (window as any).google.maps.LatLng(state.destination[1], state.destination[0]))
+              
+              displayAirQuality(enrichedData.airQuality.aqi, bounds)
+              console.log(`[contextBuilder] Displayed air quality overlay (AQI: ${enrichedData.airQuality.aqi})`)
+            }
+          }
+          
+          // Update route styling based on traffic and road quality
+          if (routeEngine) {
+            const hasWarnings = enrichedData.roadIncidents.length > 0 || 
+                              enrichedData.speedCameras.length > 0 ||
+                              (enrichedData.weatherConditions.advisory !== null && 
+                               enrichedData.weatherConditions.advisory !== '')
+            
+            // Map traffic level (handle free_flow)
+            const trafficLevel = enrichedData.trafficData.currentLevel === 'free_flow' 
+              ? 'light' 
+              : enrichedData.trafficData.currentLevel
+            
+            routeEngine.updateRouteStyle({
+              trafficLevel: trafficLevel as 'light' | 'moderate' | 'heavy' | 'severe',
+              roadQuality: enrichedData.roadQuality.averageQuality,
+              hasWarnings
+            })
+            
+            console.log('[contextBuilder] Route styling updated based on conditions')
           }
         }
       } catch (error) {

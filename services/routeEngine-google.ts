@@ -75,8 +75,8 @@ export class RouteEngine {
       suppressMarkers: false,
       polylineOptions: {
         strokeColor: '#4285F4',
-        strokeWeight: 5,
-        strokeOpacity: 0.8,
+        strokeWeight: 6,
+        strokeOpacity: 0.85,
       },
     })
 
@@ -494,5 +494,68 @@ export class RouteEngine {
       success: true,
       message: `Got it, you took the ${correctionType}. I'll remember that.`,
     }
+  }
+
+  /**
+   * Update route visual styling based on conditions
+   * Colors: Green (good), Yellow (moderate), Orange (poor), Red (bad)
+   */
+  updateRouteStyle(options: {
+    roadQuality?: number // 0-10 score
+    trafficLevel?: 'light' | 'moderate' | 'heavy' | 'severe'
+    hasWarnings?: boolean
+  }): void {
+    let strokeColor = '#4285F4' // Default Google blue
+    let strokeWeight = 6
+    let strokeOpacity = 0.85
+
+    // Traffic-based coloring (priority)
+    if (options.trafficLevel) {
+      switch (options.trafficLevel) {
+        case 'light':
+          strokeColor = '#00C853' // Green
+          break
+        case 'moderate':
+          strokeColor = '#FFB300' // Amber
+          break
+        case 'heavy':
+          strokeColor = '#FF6D00' // Deep Orange
+          break
+        case 'severe':
+          strokeColor = '#D50000' // Red
+          strokeWeight = 7
+          break
+      }
+    }
+
+    // Road quality overlay (if no severe traffic)
+    if (options.roadQuality !== undefined && options.trafficLevel !== 'severe') {
+      if (options.roadQuality >= 8) {
+        strokeColor = '#00C853' // Excellent
+      } else if (options.roadQuality >= 6) {
+        strokeColor = '#4285F4' // Good (default)
+      } else if (options.roadQuality >= 4) {
+        strokeColor = '#FFB300' // Fair
+      } else {
+        strokeColor = '#FF6D00' // Poor
+      }
+    }
+
+    // Warnings indicator (dashed line)
+    if (options.hasWarnings) {
+      strokeOpacity = 0.7
+      strokeWeight = 7
+    }
+
+    // Update the renderer
+    this.directionsRenderer.setOptions({
+      polylineOptions: {
+        strokeColor,
+        strokeWeight,
+        strokeOpacity,
+      },
+    })
+
+    console.log(`[RouteEngine] Route style updated:`, { strokeColor, strokeWeight, strokeOpacity, ...options })
   }
 }
