@@ -1,10 +1,17 @@
 /**
  * Context Builder for Intelligent AI Copilot
  * Provides rich, contextual information to Gemini for intelligent decision-making
+ * 
+ * UPGRADED: Now includes enriched route data from multiple sources:
+ * - Google Maps (traffic, places)
+ * - OpenStreetMap (road characteristics)
+ * - Static datasets (tolls, speed cameras)
+ * - Real-time APIs (weather, incidents)
  */
 
 import { RouteEngine } from '@/services/routeEngine-google'
 import { getActivePreferences, getTemporaryPreferences, getPersistentPreferences } from '@/preferences/preferenceStore'
+import { enrichRouteData, EnrichedRouteData, formatEnrichedDataForAI } from './dataEnrichment'
 
 export interface NavigationContext {
   // Location & Route
@@ -45,15 +52,21 @@ export interface NavigationContext {
   preferredStopTypes?: string[] // ["Starbucks", "Shell", "McDonald's"]
   averageTripDuration?: number
   preferredDepartureTime?: string
+  
+  // ========== ENRICHED DATA (NEW) ==========
+  // Rich route information from multiple data sources
+  enrichedRouteData?: EnrichedRouteData
+  enrichedDataSummary?: string // Formatted for AI consumption
 }
 
 /**
  * Build comprehensive context for AI decision-making
+ * NOW WITH ENRICHED ROUTE DATA
  */
-export function buildNavigationContext(
+export async function buildNavigationContext(
   routeEngine: RouteEngine | null,
   additionalData?: Partial<NavigationContext>
-): NavigationContext {
+): Promise<NavigationContext> {
   const now = new Date()
   const hour = now.getHours()
   const dayOfWeek = now.getDay()
@@ -73,6 +86,9 @@ export function buildNavigationContext(
   
   // Route context from engine
   let routeContext: Partial<NavigationContext> = {}
+  let enrichedData: EnrichedRouteData | undefined
+  let enrichedSummary: string | undefined
+  
   if (routeEngine) {
     const state = routeEngine.getState()
     routeContext = {
@@ -87,6 +103,27 @@ export function buildNavigationContext(
     if (state.currentDistance && additionalData?.distanceTraveled) {
       const totalDistance = state.currentDistance + additionalData.distanceTraveled
       routeContext.progressPercentage = (additionalData.distanceTraveled / totalDistance) * 100
+    }
+    
+    // ========== ENRICH ROUTE DATA (NEW) ==========
+    if (state.currentRoute && state.source && state.destination) {
+      try {
+        console.log('[contextBuilder] Enriching route with multi-source data...')
+        enrichedData = await enrichRouteData(
+          state.currentRoute,
+          state.source,
+          state.destination
+        )
+        enrichedSummary = formatEnrichedDataForAI(enrichedData)
+        console.log('[contextBuilder] Route enrichment complete:', {
+          tolls: enrichedData.tollPlazas.length,
+          incidents: enrichedData.roadIncidents.length,
+          traffic: enrichedData.trafficData.currentLevel,
+          weather: enrichedData.weatherConditions.condition,
+        })
+      } catch (error) {
+        console.error('[contextBuilder] Failed to enrich route:', error)
+      }
     }
   }
   
@@ -116,11 +153,14 @@ export function buildNavigationContext(
     temporaryPreferences: tempPrefs.map(p => ({ rule: p.rule })),
     persistentPreferences: persistentPrefs.map(p => ({ rule: p.rule })),
     preferredStopTypes: preferredStops,
+    enrichedRouteData: enrichedData,
+    enrichedDataSummary: enrichedSummary,
   } as NavigationContext
 }
 
 /**
  * Format context into natural language for Gemini
+ * NOW INCLUDES ENRICHED DATA SUMMARY
  */
 export function formatContextForAI(context: NavigationContext): string {
   const parts: string[] = []
@@ -136,6 +176,15 @@ export function formatContextForAI(context: NavigationContext): string {
     }
   }
   
+  // ========== ENRICHED ROUTE DATA (NEW) ==========
+  if (context.enrichedDataSummary) {
+    parts.push('')
+    parts.push('🗺️ ROUTE INTELLIGENCE:')
+    parts.push(context.enrichedDataSummary)
+    parts.push('')
+  }
+  
+  // Rest of existing context formatting...
   // Trip Progress
   if (context.drivingTimeMinutes && context.drivingTimeMinutes > 0) {
     parts.push(`🚗 Driving time: ${context.drivingTimeMinutes} minutes`)

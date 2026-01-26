@@ -63,12 +63,12 @@ async function checkAndSuggest(
   onSuggestion: (suggestion: ProactiveSuggestion) => void
 ): Promise<void> {
   try {
-    // Build current context
+    // Build current context (now async with enriched data)
     const drivingTimeMinutes = drivingStartTime 
       ? Math.floor((Date.now() - drivingStartTime) / 60000)
       : 0
     
-    const context = buildNavigationContext(routeEngine, {
+    const context = await buildNavigationContext(routeEngine, {
       drivingTimeMinutes,
     })
     

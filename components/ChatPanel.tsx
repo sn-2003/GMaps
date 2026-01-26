@@ -127,9 +127,9 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         content: msg.content,
       }))
 
-      // Build rich navigation context for intelligent AI
+      // Build rich navigation context for intelligent AI (with data enrichment)
       const routeEngine = getRouteEngine()
-      const navigationContext = buildNavigationContext(routeEngine, {
+      const navigationContext = await buildNavigationContext(routeEngine, {
         drivingTimeMinutes: getCurrentDrivingTime(),
       })
 
@@ -141,7 +141,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         body: JSON.stringify({
           command: commandText,
           conversationHistory,
-          navigationContext, // Rich context for intelligent reasoning
+          navigationContext, // Rich context with enriched route data
         }),
       })
 
