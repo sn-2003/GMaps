@@ -3,13 +3,22 @@
  * Aggregates data from multiple sources to provide rich context for AI decisions
  * 
  * Data Sources:
- * 1. Google Maps APIs (Places, Roads, Traffic)
+ * 1. Google Maps APIs (Places, Roads, Traffic, Weather, Air Quality, Pollen)
  * 2. OpenStreetMap (road metadata, POIs)
  * 3. Static datasets (tolls, speed cameras, road quality)
  * 4. Real-time APIs (weather, traffic incidents)
  */
 
 import { tollPlazaData, speedCameraData, fuelStationData } from './datasets/staticData'
+import { 
+  getGoogleWeather, 
+  getAirQuality, 
+  getPollenData, 
+  searchPlacesNew,
+  formatGoogleDataForAI,
+  type AirQualityInfo,
+  type PollenInfo
+} from './integrations/googleEnhancedAPIs'
 
 // ============================================
 // TYPES & INTERFACES
@@ -43,6 +52,11 @@ export interface EnrichedRouteData {
   
   // POIs along route
   nearbyPOIs: EnrichedPOI[]
+  
+  // ========== GOOGLE ENHANCED DATA (NEW) ==========
+  // Health & Environment (from Google APIs)
+  airQuality?: AirQualityInfo
+  pollenInfo?: PollenInfo
   
   // Metadata
   dataConfidence: number // 0-1, how complete is this data
@@ -162,13 +176,14 @@ export interface EnrichedPOI {
 
 /**
  * Main function: Enrich route with all available data
+ * NOW INCLUDES GOOGLE ENHANCED APIS (Weather, Air Quality, Pollen)
  */
 export async function enrichRouteData(
   route: google.maps.DirectionsRoute,
   source: [number, number],
   destination: [number, number]
 ): Promise<EnrichedRouteData> {
-  console.log('[dataEnrichment] Enriching route with multiple data sources...')
+  console.log('[dataEnrichment] Enriching route with multiple data sources (including Google APIs)...')
   
   const startTime = Date.now()
   
@@ -182,15 +197,19 @@ export async function enrichRouteData(
     tollData,
     speedData,
     poisData,
+    airQuality,
+    pollenInfo,
   ] = await Promise.all([
     analyzeRoadTypes(route),
     getRoadQuality(route),
     getTrafficData(route),
-    getWeatherConditions(destination),
+    getGoogleWeather(destination), // Use Google Weather instead of OpenWeatherMap
     getRoadIncidents(route),
     getTollPlazasOnRoute(route),
     getSpeedLimitData(route),
     getNearbyPOIs(route, destination),
+    getAirQuality(destination), // Google Air Quality API
+    getPollenData(destination), // Google Pollen API
   ])
   
   const enrichedData: EnrichedRouteData = {
@@ -210,6 +229,8 @@ export async function enrichRouteData(
     speedCameras: speedData.cameras,
     dangerousSegments: identifyDangerousSegments(route),
     nearbyPOIs: poisData,
+    airQuality: airQuality || undefined,
+    pollenInfo: pollenInfo || undefined,
     dataConfidence: 0.85, // Based on data completeness
     lastUpdated: Date.now(),
   }
@@ -529,6 +550,14 @@ export function formatEnrichedDataForAI(data: EnrichedRouteData): string {
     const fuel = data.nearbyPOIs.filter(p => p.type === 'fuel_station')
     if (restaurants.length > 0) parts.push(`🍽️ ${restaurants.length} restaurants nearby`)
     if (fuel.length > 0) parts.push(`⛽ ${fuel.length} fuel stations nearby`)
+  }
+  
+  // ========== GOOGLE ENHANCED DATA (NEW) ==========
+  // Air Quality & Pollen
+  const googleHealth = formatGoogleDataForAI(data.airQuality || null, data.pollenInfo || null)
+  if (googleHealth) {
+    parts.push('')
+    parts.push(googleHealth)
   }
   
   return parts.join('\n')
