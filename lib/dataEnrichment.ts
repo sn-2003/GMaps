@@ -11,6 +11,12 @@
 
 import { tollPlazaData, speedCameraData, fuelStationData } from './datasets/staticData'
 import { 
+  getNHAITollsAlongRoute,
+  calculateTotalTollCost,
+  getFASTagSavings,
+  formatTollDataForAI
+} from './integrations/nhaiTollSystem'
+import { 
   getGoogleWeather, 
   getAirQuality, 
   getPollenData, 
@@ -363,31 +369,45 @@ async function getTollPlazasOnRoute(route: google.maps.DirectionsRoute): Promise
   plazas: TollPlazaInfo[]
   totalCost: number
 }> {
-  // Check route against toll plaza database
-  const plazas: TollPlazaInfo[] = []
-  let totalCost = 0
-  
-  // Get route bounds
-  const routePath = route.overview_path || []
-  
-  // Check each toll plaza in dataset
-  tollPlazaData.forEach(plaza => {
-    // Simple distance check (in production: use proper route intersection)
-    const isOnRoute = routePath.some(point => {
-      const distance = getDistance(
-        [point.lng(), point.lat()],
-        plaza.location
-      )
-      return distance < 1000 // Within 1km of route
+  try {
+    // Use NHAI real-time toll data
+    console.log('[dataEnrichment] Fetching real-time NHAI toll data...')
+    const nhaiTolls = await getNHAITollsAlongRoute(route, 5) // 5km corridor
+    
+    const tollCalculation = await calculateTotalTollCost(route, 'car', false)
+    
+    console.log(`[dataEnrichment] NHAI found ${nhaiTolls.length} toll plazas (₹${tollCalculation.totalCost} total)`)
+    
+    return {
+      plazas: nhaiTolls,
+      totalCost: tollCalculation.totalCost,
+    }
+  } catch (error) {
+    console.error('[dataEnrichment] NHAI API failed, using fallback:', error)
+    
+    // Fallback to static data
+    const plazas: TollPlazaInfo[] = []
+    let totalCost = 0
+    
+    const routePath = route.overview_path || []
+    
+    tollPlazaData.forEach(plaza => {
+      const isOnRoute = routePath.some(point => {
+        const distance = getDistance(
+          [point.lng(), point.lat()],
+          plaza.location
+        )
+        return distance < 1000 // Within 1km of route
+      })
+      
+      if (isOnRoute) {
+        plazas.push(plaza)
+        totalCost += plaza.cost
+      }
     })
     
-    if (isOnRoute) {
-      plazas.push(plaza)
-      totalCost += plaza.cost
-    }
-  })
-  
-  return { plazas, totalCost }
+    return { plazas, totalCost }
+  }
 }
 
 /**
@@ -545,9 +565,23 @@ export function formatEnrichedDataForAI(data: EnrichedRouteData): string {
   if (data.tollPlazas.length > 0) {
     const totalCost = data.tollPlazas.reduce((sum, p) => sum + p.cost, 0)
     parts.push(`💰 Tolls: ${data.tollPlazas.length} plaza(s), ₹${totalCost} total`)
+    
+    // Calculate total wait time
+    const totalWaitTime = data.tollPlazas.reduce((sum, p) => sum + p.estimatedWaitTime, 0)
+    
     data.tollPlazas.forEach(plaza => {
-      parts.push(`   • ${plaza.name}: ₹${plaza.cost}`)
+      const hasFASTag = plaza.paymentMethods.includes('fastag')
+      parts.push(`   • ${plaza.name}: ₹${plaza.cost}${hasFASTag ? ' (FASTag available)' : ''}`)
+      if (plaza.estimatedWaitTime > 3) {
+        parts.push(`     Wait time: ~${plaza.estimatedWaitTime} min`)
+      }
     })
+    
+    // FASTag recommendation
+    const fastagSavings = getFASTagSavings(totalCost, data.tollPlazas.length)
+    if (fastagSavings.shouldGetFASTag) {
+      parts.push(`   ${fastagSavings.recommendation}`)
+    }
   }
   
   // Fuel cost
