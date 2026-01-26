@@ -1,0 +1,263 @@
+/**
+ * Context Builder for Intelligent AI Copilot
+ * Provides rich, contextual information to Gemini for intelligent decision-making
+ */
+
+import { RouteEngine } from '@/services/routeEngine-google'
+import { getActivePreferences, getTemporaryPreferences, getPersistentPreferences } from '@/preferences/preferenceStore'
+
+export interface NavigationContext {
+  // Location & Route
+  currentLocation?: [number, number]
+  destination?: [number, number]
+  destinationName?: string
+  isNavigating: boolean
+  
+  // Trip Progress
+  distanceRemaining?: number // meters
+  etaMinutes?: number
+  distanceTraveled?: number // meters
+  drivingTimeMinutes?: number
+  progressPercentage?: number
+  
+  // User State
+  userFatigue: 'low' | 'moderate' | 'high'
+  lastStopTime?: number
+  
+  // Temporal Context
+  timeOfDay: string // "morning" | "afternoon" | "evening" | "night"
+  dayOfWeek: string
+  isWeekend: boolean
+  isPeakHour: boolean
+  
+  // Route Characteristics
+  currentSpeed?: number
+  averageSpeed?: number
+  upcomingTurns?: number
+  upcomingPOIs?: Array<{ type: string; name: string; distance: number }>
+  
+  // Preferences
+  activePreferences: Array<{ rule: string; confidence: number }>
+  temporaryPreferences: Array<{ rule: string }>
+  persistentPreferences: Array<{ rule: string }>
+  
+  // Historical Patterns
+  preferredStopTypes?: string[] // ["Starbucks", "Shell", "McDonald's"]
+  averageTripDuration?: number
+  preferredDepartureTime?: string
+}
+
+/**
+ * Build comprehensive context for AI decision-making
+ */
+export function buildNavigationContext(
+  routeEngine: RouteEngine | null,
+  additionalData?: Partial<NavigationContext>
+): NavigationContext {
+  const now = new Date()
+  const hour = now.getHours()
+  const dayOfWeek = now.getDay()
+  
+  // Temporal context
+  const timeOfDay = 
+    hour >= 5 && hour < 12 ? 'morning' :
+    hour >= 12 && hour < 17 ? 'afternoon' :
+    hour >= 17 && hour < 21 ? 'evening' : 'night'
+  
+  const isWeekend = dayOfWeek === 0 || dayOfWeek === 6
+  const isPeakHour = 
+    (hour >= 7 && hour <= 10) || // Morning rush
+    (hour >= 17 && hour <= 20)   // Evening rush
+  
+  const dayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][dayOfWeek]
+  
+  // Route context from engine
+  let routeContext: Partial<NavigationContext> = {}
+  if (routeEngine) {
+    const state = routeEngine.getState()
+    routeContext = {
+      currentLocation: state.source,
+      destination: state.destination,
+      isNavigating: !!state.currentRoute,
+      distanceRemaining: state.currentDistance,
+      etaMinutes: state.currentETA,
+    }
+    
+    // Calculate progress if we have distance
+    if (state.currentDistance && additionalData?.distanceTraveled) {
+      const totalDistance = state.currentDistance + additionalData.distanceTraveled
+      routeContext.progressPercentage = (additionalData.distanceTraveled / totalDistance) * 100
+    }
+  }
+  
+  // Preferences
+  const activePrefs = getActivePreferences()
+  const tempPrefs = getTemporaryPreferences()
+  const persistentPrefs = getPersistentPreferences()
+  
+  // User fatigue estimation
+  const drivingTime = additionalData?.drivingTimeMinutes || 0
+  const userFatigue: 'low' | 'moderate' | 'high' = 
+    drivingTime < 45 ? 'low' :
+    drivingTime < 90 ? 'moderate' : 'high'
+  
+  // Historical patterns from localStorage
+  const preferredStops = getPreferredStops()
+  
+  return {
+    ...routeContext,
+    ...additionalData,
+    timeOfDay,
+    dayOfWeek: dayName,
+    isWeekend,
+    isPeakHour,
+    userFatigue,
+    activePreferences: activePrefs.map(p => ({ rule: p.rule, confidence: p.confidence })),
+    temporaryPreferences: tempPrefs.map(p => ({ rule: p.rule })),
+    persistentPreferences: persistentPrefs.map(p => ({ rule: p.rule })),
+    preferredStopTypes: preferredStops,
+  } as NavigationContext
+}
+
+/**
+ * Format context into natural language for Gemini
+ */
+export function formatContextForAI(context: NavigationContext): string {
+  const parts: string[] = []
+  
+  // Location & Navigation Status
+  if (context.isNavigating && context.destinationName) {
+    parts.push(`📍 Currently navigating to ${context.destinationName}`)
+    if (context.etaMinutes) {
+      parts.push(`⏱️ ETA: ${context.etaMinutes} minutes`)
+    }
+    if (context.distanceRemaining) {
+      parts.push(`📏 Distance remaining: ${(context.distanceRemaining / 1000).toFixed(1)} km`)
+    }
+  }
+  
+  // Trip Progress
+  if (context.drivingTimeMinutes && context.drivingTimeMinutes > 0) {
+    parts.push(`🚗 Driving time: ${context.drivingTimeMinutes} minutes`)
+    parts.push(`😴 User fatigue level: ${context.userFatigue}`)
+  }
+  
+  if (context.progressPercentage) {
+    parts.push(`📊 Trip progress: ${context.progressPercentage.toFixed(0)}%`)
+  }
+  
+  // Temporal Context
+  parts.push(`🕐 Time: ${context.timeOfDay} (${context.isPeakHour ? 'peak traffic hours' : 'off-peak'})`)
+  parts.push(`📅 Day: ${context.dayOfWeek} ${context.isWeekend ? '(weekend)' : '(weekday)'}`)
+  
+  // Preferences
+  if (context.activePreferences.length > 0) {
+    const prefList = context.activePreferences.map(p => 
+      `${p.rule} (${(p.confidence * 100).toFixed(0)}% confidence)`
+    ).join(', ')
+    parts.push(`⚙️ Active preferences: ${prefList}`)
+  }
+  
+  if (context.temporaryPreferences.length > 0) {
+    parts.push(`🔄 Temporary (this trip): ${context.temporaryPreferences.map(p => p.rule).join(', ')}`)
+  }
+  
+  // Historical patterns
+  if (context.preferredStopTypes && context.preferredStopTypes.length > 0) {
+    parts.push(`⭐ User typically prefers: ${context.preferredStopTypes.join(', ')}`)
+  }
+  
+  return parts.join('\n')
+}
+
+/**
+ * Get preferred stop types from user history
+ */
+function getPreferredStops(): string[] {
+  if (typeof window === 'undefined') return []
+  
+  try {
+    const history = localStorage.getItem('stop_history')
+    if (!history) return []
+    
+    const stops: Array<{ name: string; count: number }> = JSON.parse(history)
+    return stops
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 3)
+      .map(s => s.name)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Track stop selection for learning preferences
+ */
+export function trackStopSelection(stopName: string): void {
+  if (typeof window === 'undefined') return
+  
+  try {
+    const history = localStorage.getItem('stop_history')
+    const stops: Array<{ name: string; count: number }> = history ? JSON.parse(history) : []
+    
+    const existing = stops.find(s => s.name === stopName)
+    if (existing) {
+      existing.count++
+    } else {
+      stops.push({ name: stopName, count: 1 })
+    }
+    
+    localStorage.setItem('stop_history', JSON.stringify(stops))
+  } catch (error) {
+    console.error('[contextBuilder] Error tracking stop:', error)
+  }
+}
+
+/**
+ * Estimate when user should take a break (proactive suggestion)
+ */
+export function shouldSuggestBreak(context: NavigationContext): boolean {
+  // Suggest break if:
+  // 1. Driving > 90 minutes without stop
+  // 2. High fatigue
+  // 3. Still > 30 minutes from destination
+  
+  const drivingTime = context.drivingTimeMinutes || 0
+  const eta = context.etaMinutes || 0
+  
+  return (
+    drivingTime >= 90 &&
+    context.userFatigue === 'high' &&
+    eta > 30
+  )
+}
+
+/**
+ * Check if traffic warning is needed
+ */
+export function shouldWarnTraffic(context: NavigationContext): boolean {
+  return context.isPeakHour && !context.isWeekend
+}
+
+/**
+ * Generate proactive suggestions based on context
+ */
+export function generateProactiveSuggestions(context: NavigationContext): string[] {
+  const suggestions: string[] = []
+  
+  if (shouldSuggestBreak(context)) {
+    suggestions.push('suggest_break')
+  }
+  
+  if (shouldWarnTraffic(context)) {
+    suggestions.push('warn_traffic')
+  }
+  
+  // Suggest fuel if approaching low tank (would need sensor data)
+  // For now, suggest every 2 hours
+  if (context.drivingTimeMinutes && context.drivingTimeMinutes % 120 < 5) {
+    suggestions.push('suggest_fuel')
+  }
+  
+  return suggestions
+}

@@ -1,7 +1,6 @@
 'use client'
 
 import React from "react"
-import SpeechRecognition from 'speech-recognition' // Declare SpeechRecognition
 
 import { useState, useRef, useEffect } from 'react'
 import { Mic, Send, ChevronDown, ChevronUp, Volume2, VolumeX } from 'lucide-react'
@@ -15,6 +14,20 @@ import {
 } from '@/preferences/preferenceStore'
 import { getPreferenceExplanation } from '@/preferences/preferenceEvaluator'
 import { trackEvent } from '@/lib/analytics'
+import { buildNavigationContext, trackStopSelection } from '@/lib/contextBuilder'
+import { startProactiveMonitoring, stopProactiveMonitoring, ProactiveSuggestion, getCurrentDrivingTime } from '@/lib/proactiveMonitor'
+
+// Web Speech API types
+interface SpeechRecognition extends EventTarget {
+  continuous: boolean
+  interimResults: boolean
+  onstart: () => void
+  onend: () => void
+  onresult: (event: any) => void
+  onerror: (event: any) => void
+  start: () => void
+  stop: () => void
+}
 
 export interface Message {
   id: string
@@ -45,19 +58,20 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         (window as any).SpeechRecognition ||
         (window as any).webkitSpeechRecognition
       if (SpeechRecognition) {
-        recognitionRef.current = new SpeechRecognition()
-        recognitionRef.current.continuous = false
-        recognitionRef.current.interimResults = true
+        const recognition = new SpeechRecognition()
+        recognitionRef.current = recognition
+        recognition.continuous = false
+        recognition.interimResults = true
 
-        recognitionRef.current.onstart = () => {
+        recognition.onstart = () => {
           setIsListening(true)
         }
 
-        recognitionRef.current.onend = () => {
+        recognition.onend = () => {
           setIsListening(false)
         }
 
-        recognitionRef.current.onresult = (event: any) => {
+        recognition.onresult = (event: any) => {
           let interimTranscript = ''
           for (let i = event.resultIndex; i < event.results.length; i++) {
             const transcript = event.results[i][0].transcript
@@ -69,7 +83,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
           }
         }
 
-        recognitionRef.current.onerror = (event: any) => {
+        recognition.onerror = (event: any) => {
           console.error('[v0] Speech recognition error:', event.error)
           setIsListening(false)
         }
@@ -113,6 +127,12 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         content: msg.content,
       }))
 
+      // Build rich navigation context for intelligent AI
+      const routeEngine = getRouteEngine()
+      const navigationContext = buildNavigationContext(routeEngine, {
+        drivingTimeMinutes: getCurrentDrivingTime(),
+      })
+
       const response = await fetch('/api/assistant', {
         method: 'POST',
         headers: {
@@ -121,6 +141,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         body: JSON.stringify({
           command: commandText,
           conversationHistory,
+          navigationContext, // Rich context for intelligent reasoning
         }),
       })
 
@@ -129,13 +150,13 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
       }
 
       const { toolCalls, text } = await response.json()
-      console.log('[copilot] toolCalls:', toolCalls, 'text:', text)
+      console.log('[copilot] Intelligent response:', { toolCalls, text })
 
+      // Use Gemini's intelligent response directly - it's context-aware
       const textTrimmed = typeof text === 'string' ? text.trim() : ''
-      let assistantResponse = textTrimmed || 'Done.'
-      const routeEngine = getRouteEngine()
+      let assistantResponse = textTrimmed || 'Got it!'
 
-      // Fallback only when no tools AND no text (so normal chats stay as-is)
+      // Process tool calls with intelligent handling
       if (!toolCalls?.length && !textTrimmed) {
         console.warn('[copilot] No tool calls or text returned, falling back to legacy intent parser')
         try {
@@ -208,233 +229,145 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
           const callName = (call as any).name ?? (call as any).toolName
           const args: any = (call as any).args ?? (call as any).input ?? (call as any).parameters
 
+          console.log('[ChatPanel] Executing intelligent tool:', callName, args)
+
           if (callName === 'set_destination') {
             const destination = args?.destination
-            if (!destination) {
-              assistantResponse = 'I need a destination to navigate to.'
-              continue
-            }
+            if (!destination) continue
+            
             try {
-              assistantResponse = `Searching for ${destination}...`
               const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
               const results = await hybridSearch(destination, apiKey)
               if (results.length > 0) {
                 const selectedDest = results[0]
-                assistantResponse = `Setting route to ${selectedDest.name}`
                 setDestinationDirect(selectedDest)
+                
+                // Use Gemini's reasoning from the args
+                if (args?.reasoning) {
+                  assistantResponse = args.reasoning
+                }
+                
                 trackEvent('navigate_command', {
                   destination: selectedDest.name,
-                  method: 'gemini_tool',
+                  method: 'intelligent_ai',
+                  reasoning: args?.reasoning,
                 })
-              } else {
-                assistantResponse = `Could not find ${destination}. Try a more specific place name.`
               }
             } catch (error) {
               console.error('[ChatPanel] Error searching destination:', error)
-              assistantResponse = `Could not find ${destination}. Please try again.`
             }
+          } else if (callName === 'analyze_route_options') {
+            // Let Gemini analyze and explain route options
+            console.log('[ChatPanel] AI analyzing route options:', args)
+            // The explanation is in args.explanation - already in assistantResponse
+            trackEvent('route_analysis', {
+              priority: args?.prioritize,
+              ai_explanation: args?.explanation,
+            })
           } else if (callName === 'add_stop') {
             const category = args?.category || 'stop'
-            if (!routeEngine) {
-              assistantResponse = 'No active route. Please set a destination first.'
-              continue
-            }
+            if (!routeEngine) continue
+            
             try {
               const result = await routeEngine.addStop(category)
-              assistantResponse = result.message
+              
+              // Track the stop for learning preferences
+              if (args?.specificPlace) {
+                trackStopSelection(args.specificPlace)
+              }
+              
+              // Use Gemini's reasoning if provided
+              if (args?.reasoning) {
+                assistantResponse = args.reasoning
+              } else {
+                assistantResponse = result.message
+              }
+              
+              trackEvent('add_stop', {
+                category,
+                specific_place: args?.specificPlace,
+                ai_reasoning: args?.reasoning,
+              })
             } catch (error) {
               console.error('[ChatPanel] Error adding stop:', error)
-              assistantResponse = 'Failed to add stop. Please try again.'
             }
+          } else if (callName === 'suggest_break') {
+            // Proactive break suggestion from AI
+            console.log('[ChatPanel] AI suggesting break:', args)
+            // The suggestion is already in assistantResponse from Gemini
+            trackEvent('ai_proactive_break', {
+              reason: args?.reason,
+              suggested_pois: args?.suggestedPOIs,
+            })
+          } else if (callName === 'warn_traffic') {
+            // Traffic warning from AI
+            console.log('[ChatPanel] AI traffic warning:', args)
+            trackEvent('ai_traffic_warning', {
+              severity: args?.severity,
+              recommendation: args?.recommendation,
+            })
+          } else if (callName === 'learn_from_feedback') {
+            // AI learning from user feedback
+            console.log('[ChatPanel] AI learning:', args)
+            trackEvent('ai_learning', {
+              feedback_type: args?.feedbackType,
+              insight: args?.insight,
+            })
           } else if (callName === 'correct_route') {
             const correctionType = args?.type || 'flyover'
             try {
               const result = await routeEngine?.correctRoute(correctionType)
-              assistantResponse = result?.message || 'Adjusted the route.'
+              
+              // Use AI's response acknowledgment
+              if (args?.response) {
+                assistantResponse = args.response
+              }
             } catch (error) {
               console.error('[ChatPanel] Error correcting route:', error)
-              assistantResponse = 'Failed to correct route.'
             }
           } else if (callName === 'set_preference') {
             const avoidRule = args?.avoid
             const preferRule = args?.prefer
+            const isPermanent = args?.isPermanent || false
+            
             if (avoidRule || preferRule) {
               const rule = avoidRule ? `avoid_${avoidRule}` : `prefer_${preferRule}`
-              const pref = createPrefFromStore(rule, true)
+              const pref = createPrefFromStore(rule, !isPermanent) // default to temporary
               storePreference(pref)
-              assistantResponse = `I'll ${getPreferenceExplanation(rule)} for this trip.`
-
-              if (routeEngine) {
-                try {
-                  const currentETA = routeEngine.getState().currentETA || 30
-                  const trace = await routeEngine.evaluatePreferencesWithTrace(currentETA)
-                  if (trace.etaImpactMinutes > 0) {
-                    assistantResponse += ` This may add about ${trace.etaImpactMinutes} minutes.`
-                  }
-                  if (trace.overriddenPreferences.length > 0) {
-                    const overridden = trace.overriddenPreferences[0]
-                    assistantResponse += ` Note: overrides "${overridden.rule}" due to ${overridden.reason}.`
-                    trackEvent('override_shown', {
-                      rule: overridden.rule,
-                      reason: overridden.reason,
-                      eta_impact_minutes: trace.etaImpactMinutes,
-                    })
-                  }
-                } catch (error) {
-                  console.error('[ChatPanel] Error evaluating preferences:', error)
-                }
+              
+              // Use Gemini's explanation of impact
+              if (args?.impact) {
+                assistantResponse = args.impact
               }
-            } else {
-              assistantResponse = 'Tell me what to avoid or prefer.'
-            }
-          } else if (callName === 'explain_route') {
-            if (!routeEngine) {
-              assistantResponse = 'No active route to explain.'
-              continue
-            }
-            try {
-              const routeState = routeEngine.getState()
-              const aspect = args?.aspect || 'overview'
-
-              // Call server route for rich details (tolls, features)
-              const detailsResp = await fetch('/api/route-details', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  source: routeState.source,
-                  destination: routeState.destination,
-                  waypoints: routeState.waypoints,
-                }),
+              
+              trackEvent('preference_set', {
+                rule,
+                is_permanent: isPermanent,
+                ai_impact_explanation: args?.impact,
               })
-
-              if (!detailsResp.ok) {
-                throw new Error('Failed to fetch route details')
-              }
-
-              const details = await detailsResp.json()
-              let explanation = ''
-
-              if (aspect === 'cost' || aspect === 'overview') {
-                const distKm = (details.distanceMeters || 0) / 1000
-                const eta = Math.round((details.durationSeconds || 0) / 60)
-                explanation += `Distance: ${distKm.toFixed(1)} km. Estimated time: ${eta} minutes. `
-              }
-              if (aspect === 'tolls' || aspect === 'overview') {
-                const tollCount = details.features?.tollCount || 0
-                if (details.toll?.amount != null) {
-                  const currency = details.toll.currency || '₹'
-                  explanation += `${tollCount} toll point${tollCount !== 1 ? 's' : ''}, estimated cost: ${currency}${details.toll.amount.toFixed(2)}. `
-                } else if (tollCount > 0) {
-                  explanation += `${tollCount} toll point${tollCount !== 1 ? 's' : ''} on this route. Exact cost not available. `
-                } else {
-                  explanation += `No tolls detected. `
-                }
-              }
-              if (aspect === 'traffic' || aspect === 'overview') {
-                explanation += `Route optimized for current traffic. `
-              }
-              if (aspect === 'overview') {
-                const f = details.features || {}
-                const details_list: string[] = []
-                
-                if (f.flyoverCount > 0) details_list.push(`${f.flyoverCount} flyover${f.flyoverCount !== 1 ? 's' : ''}/bridge${f.flyoverCount !== 1 ? 's' : ''}`)
-                if (f.tunnelCount > 0) details_list.push(`${f.tunnelCount} tunnel${f.tunnelCount !== 1 ? 's' : ''}`)
-                if (f.trafficSignalCount > 0) details_list.push(`${f.trafficSignalCount} traffic signal${f.trafficSignalCount !== 1 ? 's' : ''}`)
-                if (f.uTurnCount > 0) details_list.push(`${f.uTurnCount} U-turn${f.uTurnCount !== 1 ? 's' : ''}`)
-                if (f.sharpTurnCount > 0) details_list.push(`${f.sharpTurnCount} sharp turn${f.sharpTurnCount !== 1 ? 's' : ''}`)
-                
-                if (details_list.length) {
-                  explanation += `Route includes: ${details_list.join(', ')}. `
-                }
-                
-                if (f.narrowRoadSegments > 0) {
-                  explanation += `${f.narrowRoadSegments} narrow road segment${f.narrowRoadSegments !== 1 ? 's' : ''}. `
-                }
-                
-                if (f.routeComplexity === 'complex') {
-                  explanation += `This is a complex route with multiple turns. Drive carefully. `
-                }
-                
-                if (f.majorRoads?.length) {
-                  explanation += `Major roads: ${f.majorRoads.join(', ')}. `
-                }
-              }
-
-              assistantResponse = explanation || 'Route: optimized for current conditions.'
-            } catch (error) {
-              console.error('[ChatPanel] Error explaining route:', error)
-              assistantResponse = 'Could not explain route details.'
-            }
-          } else if (callName === 'set_preference') {
-            const avoidRule = args?.avoid
-            const preferRule = args?.prefer
-            if (avoidRule || preferRule) {
-              const rule = avoidRule ? `avoid_${avoidRule}` : `prefer_${preferRule}`
-              const pref = createPrefFromStore(rule, true)
-              storePreference(pref)
-              assistantResponse = `I'll ${getPreferenceExplanation(rule)} for this trip.`
-
+              
+              // Recalculate route with preference
               if (routeEngine) {
-                try {
-                  // Recalculate route with new preference
-                  const preferences: any = {}
-                  if (avoidRule?.toLowerCase().includes('toll')) {
-                    preferences.avoidTolls = true
-                  }
-                  if (avoidRule?.toLowerCase().includes('highway')) {
-                    preferences.avoidHighways = true
-                  }
-                  console.log('[ChatPanel] Recalculating route with preferences:', preferences)
-                  await routeEngine.recalculateRoute(preferences)
-                  
-                  const updatedDetails = routeEngine.getRouteDetails()
-                  const oldEta = messages.filter(m => m.content.includes('minutes')).slice(-1)[0]?.content
-                  assistantResponse += ` New route: ${((updatedDetails?.distance || 0) / 1000).toFixed(1)} km, ${Math.round(updatedDetails?.eta || 0)} minutes.`
-                  
-                  trackEvent('preference_applied', {
-                    rule,
-                    avoid_tolls: preferences.avoidTolls,
-                  })
-                } catch (error) {
-                  console.error('[ChatPanel] Error applying preference:', error)
-                  assistantResponse += ` Could not recalculate route with this preference.`
+                const preferences: any = {}
+                if (avoidRule?.toLowerCase().includes('toll')) {
+                  preferences.avoidTolls = true
                 }
-              }
-            } else {
-              assistantResponse = 'Tell me what to avoid or prefer.'
-            }
-          } else if (callName === 'get_suggestions') {
-            if (!routeEngine) {
-              assistantResponse = 'Set a destination first to get suggestions.'
-              continue
-            }
-            try {
-              const suggestionType = args?.type || 'all'
-              const routeState = routeEngine.getState()
-              const distanceRemaining = (routeState.distance || 100) * 0.3 // next 30% of journey
-
-              let suggestions = ''
-              if (suggestionType === 'petrol' || suggestionType === 'all') {
-                suggestions += `Petrol pump in ~${Math.round(distanceRemaining / 2)} km. `
-              }
-              if (suggestionType === 'food' || suggestionType === 'all') {
-                suggestions += `Good restaurants coming up in the next 50 km. `
-              }
-              if (suggestionType === 'rest' || suggestionType === 'all') {
-                const drivingMinutes = routeState.currentETA || 60
-                if (drivingMinutes > 120) {
-                  suggestions += `You have a long drive ahead. Consider a rest stop in the next 2 hours. `
+                if (avoidRule?.toLowerCase().includes('highway')) {
+                  preferences.avoidHighways = true
                 }
+                await routeEngine.recalculateRoute(preferences)
               }
-
-              assistantResponse = suggestions || 'No suggestions for now. Safe driving!'
-            } catch (error) {
-              console.error('[ChatPanel] Error getting suggestions:', error)
-              assistantResponse = 'Could not fetch suggestions.'
             }
-          } else if (callName === 'chat') {
-            assistantResponse = args?.message || assistantResponse
+          } else if (callName === 'explain_route_intelligence') {
+            // Gemini's intelligent route explanation
+            console.log('[ChatPanel] AI explaining route:', args)
+            // The insights are already in assistantResponse
+            trackEvent('ai_route_explanation', {
+              aspect: args?.aspect,
+              insights: args?.insights,
+            })
           }
+
         }
       }
 

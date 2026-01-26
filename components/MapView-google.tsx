@@ -7,6 +7,8 @@ import { RouteEngine } from '@/services/routeEngine-google'
 import DestinationSelector from './DestinationSelector'
 import TurnByTurnPanel from '@/components/TurnByTurnPanel'
 import { trackEvent } from '@/lib/analytics'
+import { startProactiveMonitoring, stopProactiveMonitoring, ProactiveSuggestion } from '@/lib/proactiveMonitor'
+import { speak } from '@/lib/speech'
 
 interface Destination {
   name: string
@@ -177,6 +179,29 @@ export default function MapView() {
           }
         )
         console.log('[MapView] RouteEngine initialized')
+        
+        // Start intelligent proactive monitoring
+        startProactiveMonitoring(
+          globalRouteEngine,
+          (suggestion: ProactiveSuggestion) => {
+            console.log('[MapView] Proactive suggestion:', suggestion)
+            
+            // Speak the suggestion
+            speak(suggestion.message)
+            
+            // Show visual notification (could be a toast)
+            console.log(`[AI Copilot - ${suggestion.priority}]: ${suggestion.message}`)
+            
+            trackEvent('proactive_suggestion', {
+              type: suggestion.type,
+              priority: suggestion.priority,
+              message: suggestion.message,
+            })
+          },
+          120000 // Check every 2 minutes
+        )
+        
+        console.log('[MapView] Proactive AI monitoring started')
       } catch (error) {
         console.error('[MapView] Error drawing route:', error)
         setIsRouteActive(false)
@@ -188,6 +213,8 @@ export default function MapView() {
     return () => {
       if (globalRouteEngine) {
         globalRouteEngine.stopETAUpdates()
+        stopProactiveMonitoring()
+        console.log('[MapView] Stopped proactive monitoring')
       }
     }
   }, [sourceCoords, destCoords, isMapLoaded])
