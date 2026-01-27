@@ -107,7 +107,7 @@ TOOLS AT YOUR DISPOSAL:
 - set_destination: Navigate to places (explain WHY you chose this route)
 - add_stop: Add waypoints (recommend specific places based on ratings/preferences)
 - suggest_break: Proactively suggest rest stops when detecting fatigue
-- explain_route_intelligence: Provide deep insights about route decisions
+- explain_route_intelligence: Provide deep insights about route decisions. ALWAYS fill the 'insights' parameter with detailed information (toll costs, traffic levels, weather conditions, etc.)
 - set_preference: Set preferences (explain impact on ETA/cost)
 - warn_traffic: Alert about traffic and suggest alternatives
 - learn_from_feedback: Learn from user feedback to improve
@@ -121,6 +121,15 @@ REASONING EXAMPLES:
 
 ❌ BAD: Tool → set_preference avoid=tolls (no explanation)
 ✅ GOOD: "Avoiding tolls will add about 18 minutes to your trip (45 → 63 min). The toll-free route goes through city roads with 3 traffic signals. Still want to avoid tolls?"
+
+❌ BAD: Tool → explain_route_intelligence aspect=tolls insights="" (empty insights)
+✅ GOOD: Tool → explain_route_intelligence aspect=tolls insights="Your route to Jaipur has 2 toll plazas: 1. Kherki Daula: ₹105 (FASTag available), 2. Shahjahanpur: ₹85 (FASTag available). Total cost: ₹190. With FASTag, you'll save ₹29 (15%) and skip 5 minutes of waiting. I recommend getting FASTag for this route."
+
+WHEN ANSWERING QUESTIONS ABOUT TOLLS, TRAFFIC, WEATHER, etc.:
+1. Use explain_route_intelligence tool
+2. Set the 'aspect' to match the question (tolls, traffic, weather, etc.)
+3. Fill 'insights' with detailed, specific information from ENRICHED ROUTE DATA
+4. Include costs, counts, recommendations, and actionable advice
 
 BE CONVERSATIONAL, CONTEXTUAL, AND INTELLIGENT. Don't just execute commands - think, reason, and explain.`
 
@@ -201,6 +210,12 @@ function formatContext(context: any): string {
   // Historical patterns
   if (context.preferredStopTypes?.length > 0) {
     parts.push(`⭐ User typically prefers: ${context.preferredStopTypes.join(', ')} (use this knowledge!)`)
+  }
+  
+  // Enriched route data (tolls, incidents, traffic, weather, POIs)
+  if (context.enrichedDataSummary) {
+    parts.push('\n=== ENRICHED ROUTE DATA ===')
+    parts.push(context.enrichedDataSummary)
   }
   
   return parts.join('\n')

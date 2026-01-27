@@ -120,13 +120,34 @@ export async function getNHAITollsAlongRoute(
     const routePath = route.overview_path || []
     if (routePath.length === 0) return []
     
+    console.log('[NHAI] Route analysis:', {
+      routeName: route.summary,
+      pathPoints: routePath.length,
+      startPoint: { lat: routePath[0].lat(), lng: routePath[0].lng() },
+      endPoint: { lat: routePath[routePath.length - 1].lat(), lng: routePath[routePath.length - 1].lng() },
+      corridorWidthKm
+    })
+    
     // Get all NHAI toll plazas (or fetch from API)
     const allPlazas = await fetchAllNHAITollPlazas()
     
+    console.log(`[NHAI] Checking ${allPlazas.length} plazas against route`)
+    
     // Filter plazas near route
     const tollsOnRoute: TollPlazaInfo[] = []
+    let checkedCount = 0
+    let missingCoordsCount = 0
     
     for (const plaza of allPlazas) {
+      checkedCount++
+      
+      // Check if plaza has valid coordinates
+      if (!plaza.latitude || !plaza.longitude || 
+          plaza.latitude === 0 || plaza.longitude === 0) {
+        missingCoordsCount++
+        continue
+      }
+      
       const isNearRoute = routePath.some(point => {
         const distance = getDistance(
           [point.lng(), point.lat()],
@@ -136,6 +157,8 @@ export async function getNHAITollsAlongRoute(
       })
       
       if (isNearRoute && plaza.operational_status === 'Active') {
+        console.log(`[NHAI] ✓ Found toll plaza: ${plaza.toll_plaza_name} at [${plaza.latitude}, ${plaza.longitude}]`)
+        
         // Get live wait time data
         const liveData = await getLiveTollData(plaza.toll_plaza_name)
         
@@ -152,6 +175,9 @@ export async function getNHAITollsAlongRoute(
         })
       }
     }
+    
+    console.log(`[NHAI] Checked ${checkedCount} plazas, ${missingCoordsCount} had missing/invalid coordinates`)
+    console.log(`[NHAI] Found ${tollsOnRoute.length} toll plazas on route`)
     
     // Cache for 5 minutes (tolls don't change often)
     setCache(cacheKey, tollsOnRoute, 5 * 60 * 1000)
@@ -281,7 +307,7 @@ export function getFASTagSavings(
 
 /**
  * Fetch all NHAI toll plazas from API
- * Uses data.gov.in or NHAI TIS
+ * Uses Next.js API proxy to avoid CORS issues
  */
 async function fetchAllNHAITollPlazas(): Promise<NHAITollPlaza[]> {
   const cacheKey = 'nhai_all_plazas'
@@ -289,27 +315,31 @@ async function fetchAllNHAITollPlazas(): Promise<NHAITollPlaza[]> {
   if (cached) return cached
   
   try {
-    // Try official NHAI API first
-    const response = await fetch(
-      `${NHAI_BASE_URL}?api-key=${NHAI_API_KEY}&format=json&limit=1000`,
-      {
-        headers: {
-          'Accept': 'application/json',
-        },
-      }
-    )
+    // Use Next.js API route as proxy (avoids CORS)
+    const response = await fetch('/api/nhai-tolls?limit=1000')
     
     if (!response.ok) {
       throw new Error(`NHAI API error: ${response.status}`)
     }
     
     const data = await response.json()
+    
+    // Check if we got fallback data
+    if (data.fallback) {
+      console.warn('[NHAI] Using fallback toll data (API unavailable)')
+    }
+    
     const plazas: NHAITollPlaza[] = data.records || []
+    
+    // Log first plaza to see actual data structure
+    if (plazas.length > 0) {
+      console.log('[NHAI] Sample plaza data:', JSON.stringify(plazas[0], null, 2))
+    }
     
     // Cache for 24 hours (plaza data doesn't change daily)
     setCache(cacheKey, plazas, 24 * 60 * 60 * 1000)
     
-    console.log(`[NHAI] Fetched ${plazas.length} toll plazas from API`)
+    console.log(`[NHAI] Loaded ${plazas.length} toll plazas${data.fallback ? ' (fallback)' : ''}`)
     return plazas
   } catch (error) {
     console.error('[NHAI] API fetch failed, using fallback dataset:', error)

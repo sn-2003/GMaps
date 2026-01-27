@@ -161,18 +161,17 @@ export async function buildNavigationContext(
             }
           }
           
-          // Display air quality overlay if available
-          if (enrichedData.airQuality && state.currentRoute && (window as any).google?.maps) {
-            const displayAirQuality = (window as any).displayAirQualityOverlay
-            if (displayAirQuality) {
-              // Create bounds around route
-              const bounds = new (window as any).google.maps.LatLngBounds()
-              bounds.extend(new (window as any).google.maps.LatLng(state.source[1], state.source[0]))
-              bounds.extend(new (window as any).google.maps.LatLng(state.destination[1], state.destination[0]))
-              
-              displayAirQuality(enrichedData.airQuality.aqi, bounds)
-              console.log(`[contextBuilder] Displayed air quality overlay (AQI: ${enrichedData.airQuality.aqi})`)
+          // Air quality overlay disabled by default (too intrusive)
+          // Users can enable via legend panel if needed
+          // Store AQI data for legend display
+          if (enrichedData.airQuality && typeof window !== 'undefined') {
+            (window as any).__aqiData = {
+              aqi: enrichedData.airQuality.aqi,
+              level: enrichedData.airQuality.aqi <= 50 ? 'Good' : 
+                     enrichedData.airQuality.aqi <= 100 ? 'Moderate' : 
+                     enrichedData.airQuality.aqi <= 150 ? 'Unhealthy for Sensitive' : 'Unhealthy'
             }
+            console.log(`[contextBuilder] Air quality: AQI ${enrichedData.airQuality.aqi}`)
           }
           
           // Update route styling based on traffic and road quality

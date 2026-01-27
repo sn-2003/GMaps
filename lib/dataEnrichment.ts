@@ -561,27 +561,31 @@ export function formatEnrichedDataForAI(data: EnrichedRouteData): string {
     }
   }
   
-  // Tolls
+  // Tolls - Make this prominent and detailed
   if (data.tollPlazas.length > 0) {
     const totalCost = data.tollPlazas.reduce((sum, p) => sum + p.cost, 0)
-    parts.push(`💰 Tolls: ${data.tollPlazas.length} plaza(s), ₹${totalCost} total`)
-    
-    // Calculate total wait time
     const totalWaitTime = data.tollPlazas.reduce((sum, p) => sum + p.estimatedWaitTime, 0)
     
-    data.tollPlazas.forEach(plaza => {
+    parts.push(`\n💰 TOLL INFORMATION:`)
+    parts.push(`   Total Plazas: ${data.tollPlazas.length}`)
+    parts.push(`   Total Cost: ₹${totalCost}`)
+    parts.push(`   Estimated Wait Time: ${totalWaitTime} minutes`)
+    parts.push(`\n   Toll Plazas on Route:`)
+    
+    data.tollPlazas.forEach((plaza, idx) => {
       const hasFASTag = plaza.paymentMethods.includes('fastag')
-      parts.push(`   • ${plaza.name}: ₹${plaza.cost}${hasFASTag ? ' (FASTag available)' : ''}`)
-      if (plaza.estimatedWaitTime > 3) {
-        parts.push(`     Wait time: ~${plaza.estimatedWaitTime} min`)
-      }
+      parts.push(`   ${idx + 1}. ${plaza.name}: ₹${plaza.cost}${hasFASTag ? ' ✓ FASTag' : ''}`)
     })
     
     // FASTag recommendation
     const fastagSavings = getFASTagSavings(totalCost, data.tollPlazas.length)
     if (fastagSavings.shouldGetFASTag) {
-      parts.push(`   ${fastagSavings.recommendation}`)
+      parts.push(`\n   💡 ${fastagSavings.recommendation}`)
     }
+    parts.push(``) // Empty line for spacing
+  } else {
+    parts.push(`\n💰 TOLL INFORMATION: No toll plazas on this route`)
+    parts.push(``) // Empty line
   }
   
   // Fuel cost

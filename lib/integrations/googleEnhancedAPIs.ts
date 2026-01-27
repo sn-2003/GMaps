@@ -58,7 +58,8 @@ export async function getGoogleWeather(
     
     const response = await fetch(url)
     if (!response.ok) {
-      throw new Error(`Google Weather API error: ${response.status}`)
+      console.warn(`[Google Weather] API returned ${response.status}, using defaults`)
+      return getDefaultWeather()
     }
     
     const data: GoogleWeatherResponse = await response.json()
@@ -241,7 +242,8 @@ export async function getPollenData(
     
     const response = await fetch(url)
     if (!response.ok) {
-      throw new Error(`Pollen API error: ${response.status}`)
+      console.warn(`[Pollen] API not available (${response.status}) - may not be supported in this region`)
+      return null
     }
     
     const data = await response.json()

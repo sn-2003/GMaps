@@ -361,7 +361,12 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
           } else if (callName === 'explain_route_intelligence') {
             // Gemini's intelligent route explanation
             console.log('[ChatPanel] AI explaining route:', args)
-            // The insights are already in assistantResponse
+            
+            // Add the insights to the response so user sees the answer
+            if (args?.insights) {
+              assistantResponse += `\n\n${args.insights}`
+            }
+            
             trackEvent('ai_route_explanation', {
               aspect: args?.aspect,
               insights: args?.insights,

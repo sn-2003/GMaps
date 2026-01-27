@@ -84,6 +84,18 @@ export default function MapView() {
     return () => window.removeEventListener('setDestinationDirect', handleSetDestinationDirect)
   }, [])
 
+  // Listen for AQI data updates (without displaying intrusive overlay)
+  useEffect(() => {
+    const checkAQI = setInterval(() => {
+      const aqiData = (window as any).__aqiData
+      if (aqiData && (!airQualityInfo || aqiData.aqi !== airQualityInfo.aqi)) {
+        setAirQualityInfo(aqiData)
+      }
+    }, 1000)
+    
+    return () => clearInterval(checkAQI)
+  }, [airQualityInfo])
+
   // Get user location on mount
   useEffect(() => {
     const initLocation = async () => {
