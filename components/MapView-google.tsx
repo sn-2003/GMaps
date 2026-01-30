@@ -9,6 +9,7 @@ import TurnByTurnPanel from '@/components/TurnByTurnPanel'
 import { trackEvent } from '@/lib/analytics'
 import { startProactiveMonitoring, stopProactiveMonitoring, ProactiveSuggestion } from '@/lib/proactiveMonitor'
 import { speak } from '@/lib/speech'
+import { getAIBrain } from '@/lib/aiBrain'
 
 interface Destination {
   name: string
@@ -194,6 +195,12 @@ export default function MapView() {
 
         // Add glowing current location marker
         addGlowingMarker(sourceCoords)
+        
+        // Notify AI Brain of current location
+        const brain = getAIBrain()
+        if (brain) {
+          brain.updateLocation(sourceCoords)
+        }
       } catch (error) {
         console.error('[MapView] Error initializing Google Maps:', error)
         setLocationError('Failed to initialize map.')
@@ -252,6 +259,14 @@ export default function MapView() {
           initialWaypoints
         )
         console.log('[MapView] RouteEngine initialized')
+        
+        // Notify AI Brain of navigation start
+        const brain = getAIBrain()
+        if (brain && destCoords) {
+          brain.setRouteEngine(globalRouteEngine)
+          // Record destination visit (name would come from somewhere else, placeholder for now)
+          // brain.recordLocationVisit(destName, destCoords)
+        }
         
         // Clear pending waypoints after initialization
         if (pendingWaypoints.current) {

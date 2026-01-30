@@ -4,14 +4,26 @@ import { useEffect, useState, useRef } from 'react'
 import MapView from '@/components/MapView-google'
 import ChatPanel from '@/components/ChatPanel'
 import { setDestinationCallback } from '@/components/MapView-google'
+import { initializeAIBrain, AIDecision } from '@/lib/aiBrain'
 
 export default function Home() {
   const [isMapReady, setIsMapReady] = useState(false)
+  const [aiDecision, setAiDecision] = useState<AIDecision | null>(null)
   const mapViewRef = useRef<any>(null)
 
   useEffect(() => {
     // Simulate map initialization
     setIsMapReady(true)
+    
+    // Initialize AI Brain with decision callback
+    const brain = initializeAIBrain((decision) => {
+      console.log('[AIBrain] 🧠 Decision made:', decision)
+      setAiDecision(decision)
+    })
+    
+    return () => {
+      brain.stop()
+    }
   }, [])
 
   const handleUserCommand = (command: string) => {

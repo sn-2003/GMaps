@@ -16,6 +16,7 @@ import { getPreferenceExplanation } from '@/preferences/preferenceEvaluator'
 import { trackEvent } from '@/lib/analytics'
 import { buildNavigationContext, trackStopSelection } from '@/lib/contextBuilder'
 import { startProactiveMonitoring, stopProactiveMonitoring, ProactiveSuggestion, getCurrentDrivingTime } from '@/lib/proactiveMonitor'
+import { getAIBrain } from '@/lib/aiBrain'
 
 // Web Speech API types
 interface SpeechRecognition extends EventTarget {
@@ -118,6 +119,12 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
     setMessages((prev) => [...prev, userMessage])
     setInputValue('')
+    
+    // Record command in AI Brain
+    const brain = getAIBrain()
+    if (brain) {
+      brain.recordCommand(commandText)
+    }
 
     // Call the Gemini copilot with tool calling and full conversation history
     try {
