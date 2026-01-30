@@ -193,6 +193,128 @@ export class RouteEngine {
   }
 
   /**
+   * Get alternative routes for comparison
+   */
+  async getRouteAlternatives(): Promise<Array<{
+    name: string
+    duration: number // minutes
+    distance: number // meters
+    summary: string
+    avoidsTolls: boolean
+    avoidsHighways: boolean
+  }>> {
+    try {
+      const alternatives = []
+      
+      // Get default route (current settings)
+      const defaultPrefs = this.getActivePreferencesForRoute()
+      const defaultRoute = await this.calculateRouteWithPreferences(defaultPrefs)
+      if (defaultRoute) {
+        alternatives.push({
+          name: 'Current Route',
+          duration: defaultRoute.eta,
+          distance: defaultRoute.distance,
+          summary: defaultRoute.summary,
+          avoidsTolls: defaultPrefs.avoidTolls,
+          avoidsHighways: defaultPrefs.avoidHighways,
+        })
+      }
+      
+      // Get toll route (allow tolls, allow highways)
+      if (defaultPrefs.avoidTolls || defaultPrefs.avoidHighways) {
+        const fastRoute = await this.calculateRouteWithPreferences({ avoidTolls: false, avoidHighways: false })
+        if (fastRoute) {
+          alternatives.push({
+            name: 'Fastest Route',
+            duration: fastRoute.eta,
+            distance: fastRoute.distance,
+            summary: fastRoute.summary,
+            avoidsTolls: false,
+            avoidsHighways: false,
+          })
+        }
+      }
+      
+      // Get toll-free route
+      if (!defaultPrefs.avoidTolls) {
+        const tollFreeRoute = await this.calculateRouteWithPreferences({ avoidTolls: true, avoidHighways: false })
+        if (tollFreeRoute) {
+          alternatives.push({
+            name: 'Toll-Free Route',
+            duration: tollFreeRoute.eta,
+            distance: tollFreeRoute.distance,
+            summary: tollFreeRoute.summary,
+            avoidsTolls: true,
+            avoidsHighways: false,
+          })
+        }
+      }
+      
+      // Get scenic route (avoid highways)
+      if (!defaultPrefs.avoidsHighways) {
+        const scenicRoute = await this.calculateRouteWithPreferences({ avoidTolls: false, avoidHighways: true })
+        if (scenicRoute) {
+          alternatives.push({
+            name: 'Scenic Route',
+            duration: scenicRoute.eta,
+            distance: scenicRoute.distance,
+            summary: scenicRoute.summary,
+            avoidsTolls: false,
+            avoidsHighways: true,
+          })
+        }
+      }
+      
+      return alternatives
+    } catch (error) {
+      console.error('[RouteEngine] Error getting alternatives:', error)
+      return []
+    }
+  }
+
+  /**
+   * Calculate route with specific preferences (without displaying)
+   */
+  private async calculateRouteWithPreferences(preferences: { avoidTolls: boolean; avoidHighways: boolean }): Promise<{
+    eta: number
+    distance: number
+    summary: string
+  } | null> {
+    try {
+      const request: google.maps.DirectionsRequest = {
+        origin: { lat: this.routeState.source[1], lng: this.routeState.source[0] },
+        destination: { lat: this.routeState.destination[1], lng: this.routeState.destination[0] },
+        travelMode: google.maps.TravelMode.DRIVING,
+        provideRouteAlternatives: false,
+        avoidHighways: preferences.avoidHighways,
+        avoidTolls: preferences.avoidTolls,
+      }
+
+      const result = await this.directionsService.route(request)
+
+      if (result.routes && result.routes.length > 0) {
+        const route = result.routes[0]
+        let totalDuration = 0
+        let totalDistance = 0
+        route.legs.forEach((leg) => {
+          if (leg.duration?.value) totalDuration += leg.duration.value
+          if (leg.distance?.value) totalDistance += leg.distance.value
+        })
+
+        return {
+          eta: totalDuration / 60,
+          distance: totalDistance,
+          summary: route.summary || 'Route',
+        }
+      }
+      return null
+    } catch (error) {
+      console.error('[RouteEngine] Error calculating route with preferences:', error)
+      return null
+    }
+  }
+
+  /**
    * Get active preferences and convert to route options
    */
   private getActivePreferencesForRoute() {

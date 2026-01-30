@@ -236,11 +236,40 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             if (!destination) continue
             
             try {
+              const routeType = args?.routeType || 'default'
+              
               const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
               const results = await hybridSearch(destination, apiKey)
               if (results.length > 0) {
                 const selectedDest = results[0]
-                setDestinationDirect(selectedDest)
+                
+                // If routeType is default, set destination normally
+                if (routeType === 'default') {
+                  setDestinationDirect(selectedDest)
+                } else if (routeEngine) {
+                  // Route type specified - apply preferences and recalculate
+                  const prefs: any = {}
+                  if (routeType === 'fastest') {
+                    prefs.avoidTolls = false
+                    prefs.avoidHighways = false
+                  } else if (routeType === 'cheapest') {
+                    prefs.avoidTolls = true
+                    prefs.avoidHighways = false
+                  } else if (routeType === 'scenic') {
+                    prefs.avoidTolls = false
+                    prefs.avoidHighways = true
+                  }
+                  
+                  console.log('[ChatPanel] Recalculating route with preferences:', routeType, prefs)
+                  // Recalculate existing route with new preferences
+                  await routeEngine.recalculateRoute(prefs)
+                  
+                  // Re-enrich route data (POIs, tolls, traffic) for the new route
+                  console.log('[ChatPanel] Re-enriching route data for new route type')
+                  await buildNavigationContext(routeEngine, {
+                    drivingTimeMinutes: getCurrentDrivingTime(),
+                  })
+                }
                 
                 // Use Gemini's reasoning from the args
                 if (args?.reasoning) {
@@ -251,15 +280,49 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                   destination: selectedDest.name,
                   method: 'intelligent_ai',
                   reasoning: args?.reasoning,
+                  routeType,
                 })
               }
             } catch (error) {
               console.error('[ChatPanel] Error searching destination:', error)
             }
           } else if (callName === 'analyze_route_options') {
-            // Let Gemini analyze and explain route options
+            // Get route alternatives and show comparison
             console.log('[ChatPanel] AI analyzing route options:', args)
-            // The explanation is in args.explanation - already in assistantResponse
+            
+            if (routeEngine) {
+              try {
+                const alternatives = await routeEngine.getRouteAlternatives()
+                if (alternatives.length > 0) {
+                  let comparison = '**Route Comparison:**\n\n'
+                  alternatives.forEach((alt, i) => {
+                    const hours = Math.floor(alt.duration / 60)
+                    const mins = Math.round(alt.duration % 60)
+                    const km = (alt.distance / 1000).toFixed(1)
+                    comparison += `${i + 1}. **${alt.name}** (${alt.summary})\n`
+                    comparison += `   ⏱️ ${hours}h ${mins}m | 📍 ${km} km`
+                    if (alt.avoidsTolls) comparison += ' | 💰 Toll-free'
+                    if (alt.avoidsHighways) comparison += ' | 🌳 Scenic'
+                    comparison += '\n\n'
+                  })
+                  
+                  // Add AI's reasoning
+                  if (args?.explanation) {
+                    comparison += `**Recommendation:** ${args.explanation}`
+                  }
+                  
+                  assistantResponse = comparison
+                } else {
+                  assistantResponse = args?.explanation || 'Unable to calculate alternative routes right now.'
+                }
+              } catch (error) {
+                console.error('[ChatPanel] Error getting alternatives:', error)
+                assistantResponse = args?.explanation || 'Error comparing routes.'
+              }
+            } else {
+              assistantResponse = 'Please set a destination first to compare routes.'
+            }
+            
             trackEvent('route_analysis', {
               priority: args?.prioritize,
               ai_explanation: args?.explanation,
