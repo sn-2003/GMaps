@@ -210,6 +210,14 @@ export default function MapView() {
     const drawRouteAndInit = async () => {
       try {
         console.log('[MapView] Drawing route...')
+        
+        // Clean up existing RouteEngine before creating a new one
+        if (globalRouteEngine) {
+          console.log('[MapView] Cleaning up existing RouteEngine')
+          globalRouteEngine.clearRoute()
+          globalRouteEngine = null
+        }
+        
         setIsRouteActive(true)
         trackEvent('route_started', {
           source: { lng: sourceCoords[0], lat: sourceCoords[1] },
@@ -218,6 +226,16 @@ export default function MapView() {
 
         // Initialize RouteEngine with ETA callback
         const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
+        
+        // Prepare initial waypoints if any are pending
+        const initialWaypoints = pendingWaypoints.current 
+          ? pendingWaypoints.current.map(wp => wp.location)
+          : undefined
+        
+        if (initialWaypoints && initialWaypoints.length > 0) {
+          console.log('[MapView] Initializing RouteEngine with', initialWaypoints.length, 'waypoints:', pendingWaypoints.current?.map(w => w.name))
+        }
+        
         globalRouteEngine = new RouteEngine(
           map.current!,
           sourceCoords,
@@ -230,21 +248,14 @@ export default function MapView() {
           (newSteps, idx) => {
             setSteps(newSteps)
             setCurrentStepIndex(idx)
-          }
+          },
+          initialWaypoints
         )
         console.log('[MapView] RouteEngine initialized')
         
-        // Add pending waypoints if any
-        if (pendingWaypoints.current && pendingWaypoints.current.length > 0) {
-          console.log('[MapView] Adding pending waypoints after RouteEngine init:', pendingWaypoints.current.map(w => w.name))
-          for (const wp of pendingWaypoints.current) {
-            globalRouteEngine.getState().waypoints.push(wp.location)
-            console.log(`[MapView] Added waypoint: ${wp.name} at [${wp.location}]`)
-          }
-          console.log('[MapView] Total waypoints added:', globalRouteEngine.getState().waypoints.length)
-          console.log('[MapView] Recalculating route with waypoints...')
-          await globalRouteEngine.recalculateRoute()
-          pendingWaypoints.current = null // Clear after adding
+        // Clear pending waypoints after initialization
+        if (pendingWaypoints.current) {
+          pendingWaypoints.current = null
         }
         
         setIsRouteActive(true)

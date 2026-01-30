@@ -53,7 +53,8 @@ export class RouteEngine {
     destination: [number, number],
     apiKey: string,
     onETAUpdate?: (eta: number, distance: number) => void,
-    onStepsUpdate?: (steps: TurnStep[], currentIndex: number) => void
+    onStepsUpdate?: (steps: TurnStep[], currentIndex: number) => void,
+    initialWaypoints?: Array<[number, number]>
   ) {
     if (!apiKey) {
       throw new Error('Google Maps API key is required')
@@ -66,7 +67,7 @@ export class RouteEngine {
     this.routeState = {
       source,
       destination,
-      waypoints: [],
+      waypoints: initialWaypoints || [],
     }
 
     this.directionsService = new google.maps.DirectionsService()
