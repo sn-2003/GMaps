@@ -10,6 +10,7 @@ const tools = {
       destination: z.string().describe('User provided destination text, e.g., "Delhi airport"'),
       reasoning: z.string().describe('Why you chose this destination and any route considerations'),
       routeType: z.enum(['fastest', 'cheapest', 'scenic', 'default']).optional().describe('Route type: fastest (allow tolls/highways), cheapest (avoid tolls), scenic (avoid highways), default (current preferences)'),
+      viaPoints: z.array(z.string()).optional().describe('Via/waypoints to route through, e.g., ["Kotputli", "Behror"] for "take me to Jaipur via Kotputli"'),
     }),
   },
   
@@ -102,6 +103,8 @@ COMMAND RECOGNITION - READ THIS FIRST
 
 ALWAYS USE TOOLS FOR THESE COMMANDS:
 - "take me to X" / "navigate to X" / "go to X" → set_destination
+- "take me to X via Y" / "go to X through Y" → set_destination with viaPoints=['Y']
+- "take me via [highway]" (already navigating) → set_destination with same destination, routeType='fastest'
 - "compare routes" / "show options" / "analyze routes" / "what routes available" → analyze_route_options
 - "add stop" / "find fuel" / "need coffee" / "petrol pump" → add_stop
 - "how many tolls" / "what's traffic" / "is it safe" → explain_route_intelligence
@@ -110,6 +113,7 @@ ALWAYS USE TOOLS FOR THESE COMMANDS:
 - "I prefer X" / "next time remember Y" → learn_from_feedback
 
 DO NOT respond with just "Got it!" or "Okay!" - ALWAYS call appropriate tool.
+SPECIAL: If user is already navigating to X and says "take me via Y highway", call set_destination with destination=X and routeType based on Y.
 
 ═══════════════════════════════════════════════════════════════════════
 CORE CAPABILITIES
@@ -175,7 +179,7 @@ analyze_route_options
 
 set_destination
   Purpose: Start navigation to a place
-  When: User says "take me to X", "navigate to X", "go to X"
+  When: User says "take me to X", "navigate to X", "go to X", "take me to X via Y"
   Parameters:
     - destination: Exact place name from user command
     - reasoning: Why you chose this destination/route, mention toll costs, ETA, traffic
@@ -184,7 +188,11 @@ set_destination
       * cheapest: Avoid tolls (lowest cost)
       * scenic: Avoid highways (city roads, scenic)
       * default: Use current user preferences
-  Example: {destination: "Delhi Airport", reasoning: "Taking you via NH48. ETA 45 min, ₹105 toll at Kherki Daula. Light traffic right now.", routeType: "fastest"}
+    - viaPoints: Array of waypoints to route through (optional)
+      * Extract from "via" or "through" in command
+      * Example: "take me to Jaipur via Kotputli" → viaPoints=['Kotputli']
+      * Example: "go to Mumbai via Pune and Goa" → viaPoints=['Pune', 'Goa']
+  Example: {destination: "Jaipur", reasoning: "Taking you to Jaipur via Kotputli. Route through NH48.", viaPoints: ["Kotputli"]}
   IMPORTANT: When user selects route after comparison ("go with scenic route"), set routeType accordingly
 
 add_stop
@@ -268,6 +276,13 @@ COMPOUND COMMANDS:
   → Check for conflicting preferences (avoid_tolls, avoid_highways)
   → If conflict: Explain and ask to temporarily override
   → Use set_destination with detailed reasoning
+
+"take me via [highway name]" (while already navigating)
+  → User wants to change route on existing trip
+  → Call set_destination with SAME destination but different routeType
+  → If highway/expressway mentioned: Use routeType='fastest' (highways allowed)
+  → If state road mentioned: Use routeType='scenic' (avoid highways)
+  → Explain: "Switching to [highway name] route. Recalculating..."
 
 "how many tolls are there"
   → Use explain_route_intelligence with aspect='tolls'

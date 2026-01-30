@@ -35,7 +35,7 @@ export function setDestinationCallback(callback: (dest: { name: string; coords: 
   onDestinationSetCallback = callback
 }
 
-export function setDestinationDirect(dest: { name: string; coords: [number, number] }) {
+export function setDestinationDirect(dest: { name: string; coords: [number, number]; waypoints?: Array<{ name: string; location: [number, number] }> }) {
   console.log('[MapView] setDestinationDirect called with:', dest)
   // Directly set the destination on the MapView component instance
   // We need to find a way to update destCoords state
@@ -54,6 +54,7 @@ export default function MapView() {
   const trafficLayer = useRef<google.maps.TrafficLayer | null>(null)
   const airQualityOverlay = useRef<google.maps.Polygon | null>(null)
   const routePolyline = useRef<google.maps.Polyline | null>(null)
+  const pendingWaypoints = useRef<Array<{ name: string; location: [number, number] }> | null>(null)
   const [sourceCoords, setSourceCoords] = useState<[number, number] | null>(null)
   const [destCoords, setDestCoords] = useState<[number, number] | null>(null)
   const [isLoadingLocation, setIsLoadingLocation] = useState(true)
@@ -75,8 +76,17 @@ export default function MapView() {
   useEffect(() => {
     const handleSetDestinationDirect = (event: Event) => {
       const customEvent = event as CustomEvent
-      const dest = customEvent.detail as { name: string; coords: [number, number] }
+      const dest = customEvent.detail as { name: string; coords: [number, number]; waypoints?: Array<{ name: string; location: [number, number] }> }
       console.log('[MapView] Received setDestinationDirect event:', dest)
+      
+      // Store waypoints for later - RouteEngine may not exist yet
+      if (dest.waypoints && dest.waypoints.length > 0) {
+        console.log('[MapView] Storing waypoints to add after RouteEngine init:', dest.waypoints.map(w => w.name))
+        pendingWaypoints.current = dest.waypoints
+      } else {
+        pendingWaypoints.current = null
+      }
+      
       setDestCoords(dest.coords)
     }
 
@@ -223,6 +233,23 @@ export default function MapView() {
           }
         )
         console.log('[MapView] RouteEngine initialized')
+        
+        // Add pending waypoints if any
+        if (pendingWaypoints.current && pendingWaypoints.current.length > 0) {
+          console.log('[MapView] Adding pending waypoints after RouteEngine init:', pendingWaypoints.current.map(w => w.name))
+          for (const wp of pendingWaypoints.current) {
+            globalRouteEngine.getState().waypoints.push(wp.location)
+            console.log(`[MapView] Added waypoint: ${wp.name} at [${wp.location}]`)
+          }
+          console.log('[MapView] Total waypoints added:', globalRouteEngine.getState().waypoints.length)
+          console.log('[MapView] Recalculating route with waypoints...')
+          await globalRouteEngine.recalculateRoute()
+          pendingWaypoints.current = null // Clear after adding
+        }
+        
+        setIsRouteActive(true)
+        // Note: trackEvent with destination name was removed since dest is not in scope
+        trackEvent('route_started')
         
         // Start intelligent proactive monitoring
         startProactiveMonitoring(

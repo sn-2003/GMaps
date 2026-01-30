@@ -237,16 +237,44 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             
             try {
               const routeType = args?.routeType || 'default'
+              const viaPoints = args?.viaPoints || []
               
               const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
+              
+              // Geocode via points if provided
+              const waypoints: Array<{ name: string; location: [number, number] }> = []
+              if (viaPoints.length > 0) {
+                console.log('[ChatPanel] Processing via points:', viaPoints)
+                for (const viaPoint of viaPoints) {
+                  const viaResults = await hybridSearch(viaPoint, apiKey)
+                  if (viaResults.length > 0) {
+                    waypoints.push({
+                      name: viaResults[0].name,
+                      location: viaResults[0].coords, // Use coords, not location
+                    })
+                    console.log(`[ChatPanel] Via point resolved: ${viaPoint} → ${viaResults[0].name} at [${viaResults[0].coords}]`)
+                  }
+                }
+              }
+              
               const results = await hybridSearch(destination, apiKey)
               if (results.length > 0) {
                 const selectedDest = results[0]
                 
-                // If routeType is default, set destination normally
-                if (routeType === 'default') {
-                  setDestinationDirect(selectedDest)
-                } else if (routeEngine) {
+                console.log('[ChatPanel] Setting destination with waypoints:', { 
+                  destination: selectedDest.name,
+                  waypointsCount: waypoints.length, 
+                  waypoints: waypoints.map(w => w.name)
+                })
+                
+                // Pass waypoints through setDestinationDirect - MapView will handle adding them
+                setDestinationDirect({
+                  ...selectedDest,
+                  waypoints: waypoints.length > 0 ? waypoints : undefined
+                })
+                
+                // Handle route type preferences if specified
+                if (routeType !== 'default' && routeEngine && waypoints.length === 0) {
                   // Route type specified - apply preferences and recalculate
                   const prefs: any = {}
                   if (routeType === 'fastest') {

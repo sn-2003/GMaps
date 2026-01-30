@@ -95,10 +95,18 @@ export class RouteEngine {
    */
   async recalculateRoute(preferences?: { avoidTolls?: boolean; avoidHighways?: boolean }): Promise<void> {
     try {
+      console.log('[RouteEngine] recalculateRoute called')
+      console.log('[RouteEngine] Source:', this.routeState.source)
+      console.log('[RouteEngine] Destination:', this.routeState.destination)
+      console.log('[RouteEngine] Waypoints array:', this.routeState.waypoints)
+      console.log('[RouteEngine] Waypoints count:', this.routeState.waypoints.length)
+      
       const waypoints = this.routeState.waypoints.map((coord) => ({
         location: { lat: coord[1], lng: coord[0] },
         stopover: true,
       }))
+      
+      console.log('[RouteEngine] Mapped waypoints for Google:', waypoints)
 
       // Apply preferences from param or get active preferences
       const activePrefs = preferences || this.getActivePreferencesForRoute()
@@ -113,6 +121,13 @@ export class RouteEngine {
         avoidHighways: activePrefs.avoidHighways || false,
         avoidTolls: activePrefs.avoidTolls || false,
       }
+      
+      console.log('[RouteEngine] DirectionsRequest:', {
+        origin: request.origin,
+        destination: request.destination,
+        waypoints: request.waypoints,
+        waypointsCount: waypoints.length
+      })
 
       const result = await this.directionsService.route(request)
 
