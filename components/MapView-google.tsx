@@ -77,6 +77,7 @@ export default function MapView() {
   const pendingWaypoints = useRef<Array<{ name: string; location: [number, number] }> | null>(null)
   const searchResultMarkers = useRef<google.maps.Marker[]>([]) // Markers for search results
   const watchIdRef = useRef<number | null>(null) // For tracking real-time location during navigation
+  const lastPositionRef = useRef<[number, number] | null>(null) // Store last position to filter noise
   const [sourceCoords, setSourceCoords] = useState<[number, number] | null>(null)
   const [destCoords, setDestCoords] = useState<[number, number] | null>(null)
   const [destName, setDestName] = useState<string | null>(null) // Store destination name
@@ -627,14 +628,40 @@ export default function MapView() {
     }
     
     let lastRecenterTime = 0
+    let lastUpdateTime = 0
     
     // Start watching position
     watchIdRef.current = navigator.geolocation.watchPosition(
       (position) => {
-        const { latitude, longitude, heading } = position.coords
+        const { latitude, longitude, heading, accuracy } = position.coords
         const newCoords: [number, number] = [longitude, latitude]
         
-        console.log('[MapView] Location update:', latitude, longitude, 'heading:', heading)
+        // Filter out low accuracy positions (GPS noise)
+        if (accuracy > 50) {
+          console.log('[MapView] Ignoring low accuracy position:', accuracy, 'm')
+          return
+        }
+        
+        // Check if position actually changed significantly (more than 5 meters)
+        if (lastPositionRef.current) {
+          const distance = calculateDistance(lastPositionRef.current, newCoords)
+          if (distance < 5) {
+            // Position hasn't changed significantly, skip update to reduce jitter
+            return
+          }
+        }
+        
+        const now = Date.now()
+        // Throttle updates to every 2 seconds minimum
+        if (now - lastUpdateTime < 2000) {
+          return
+        }
+        
+        console.log('[MapView] Location update:', latitude, longitude, 'heading:', heading, 'accuracy:', accuracy)
+        
+        // Store this position
+        lastPositionRef.current = newCoords
+        lastUpdateTime = now
         
         // Update source coordinates
         setSourceCoords(newCoords)
@@ -650,10 +677,9 @@ export default function MapView() {
           }
           
           // Update camera for navigation view
-          const now = Date.now()
           if (isNavigationView) {
             // Close 3D navigation view - always follow user smoothly
-            if (now - lastRecenterTime > 1000) { // Update every second
+            if (now - lastRecenterTime > 2000) { // Update every 2 seconds
               map.current.panTo({ lat: latitude, lng: longitude })
               
               // Set tilt and heading for 3D perspective
@@ -667,7 +693,7 @@ export default function MapView() {
             }
           } else {
             // Overview mode - show full route, recenter less frequently
-            if (now - lastRecenterTime > 3000) { // Only recenter every 3 seconds
+            if (now - lastRecenterTime > 5000) { // Only recenter every 5 seconds
               const mapCenter = map.current.getCenter()
               if (mapCenter) {
                 const centerLat = mapCenter.lat()
@@ -696,7 +722,7 @@ export default function MapView() {
       },
       {
         enableHighAccuracy: true,
-        maximumAge: 1000, // Allow 1 second old positions to reduce jitter
+        maximumAge: 2000, // Allow 2 second old positions to reduce jitter
         timeout: 10000 // Increase timeout
       }
     )
