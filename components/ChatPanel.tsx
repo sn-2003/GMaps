@@ -364,12 +364,101 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
               }
               
               if (filteredResults.length > 0) {
+                // Apply smart filtering based on user criteria
+                const filters = args?.filters
+                if (filters) {
+                  console.log('[ChatPanel] Applying smart filters:', filters)
+                  
+                  // Filter by rating
+                  if (filters.minRating) {
+                    filteredResults = filteredResults.filter(r => 
+                      r.rating && r.rating >= filters.minRating!
+                    )
+                    console.log(`[ChatPanel] After rating filter (≥${filters.minRating}):`, filteredResults.length)
+                  }
+                  
+                  // Filter by open now
+                  if (filters.openNow) {
+                    filteredResults = filteredResults.filter(r => r.openNow === true)
+                    console.log(`[ChatPanel] After openNow filter:`, filteredResults.length)
+                  }
+                  
+                  // Filter by 24 hours
+                  if (filters.open24Hours) {
+                    filteredResults = filteredResults.filter(r => {
+                      // Check if place has periods with all days open
+                      if (r.openingHours?.periods) {
+                        // 24h places typically have 1 period with open/close at same time
+                        // or weekdayText containing "Open 24 hours"
+                        const has24h = r.openingHours.weekdayText?.some(text => 
+                          text.toLowerCase().includes('24 hours') || 
+                          text.toLowerCase().includes('open 24')
+                        )
+                        return has24h || false
+                      }
+                      return false
+                    })
+                    console.log(`[ChatPanel] After 24-hour filter:`, filteredResults.length)
+                  }
+                  
+                  // Filter by price level
+                  if (filters.maxPrice) {
+                    filteredResults = filteredResults.filter(r => 
+                      r.priceLevel ? r.priceLevel <= filters.maxPrice! : true
+                    )
+                    console.log(`[ChatPanel] After maxPrice filter (≤${filters.maxPrice}):`, filteredResults.length)
+                  }
+                  
+                  if (filters.minPrice) {
+                    filteredResults = filteredResults.filter(r => 
+                      r.priceLevel ? r.priceLevel >= filters.minPrice! : false
+                    )
+                    console.log(`[ChatPanel] After minPrice filter (≥${filters.minPrice}):`, filteredResults.length)
+                  }
+                  
+                  // Sort results based on criteria
+                  if (filters.sortBy === 'rating') {
+                    filteredResults.sort((a, b) => {
+                      const ratingA = a.rating || 0
+                      const ratingB = b.rating || 0
+                      // Higher rating first, then by review count
+                      if (ratingA !== ratingB) return ratingB - ratingA
+                      return (b.userRatingsTotal || 0) - (a.userRatingsTotal || 0)
+                    })
+                    console.log(`[ChatPanel] Sorted by rating (highest first)`)
+                  } else if (filters.sortBy === 'price') {
+                    filteredResults.sort((a, b) => {
+                      const priceA = a.priceLevel || 0
+                      const priceB = b.priceLevel || 0
+                      return priceA - priceB // Lower price first
+                    })
+                    console.log(`[ChatPanel] Sorted by price (cheapest first)`)
+                  }
+                  // Default is distance (already sorted by hybridSearch)
+                }
+                
+                // Check if filtering resulted in no matches
+                if (filteredResults.length === 0) {
+                  const filterDesc = []
+                  if (filters?.minRating) filterDesc.push(`rating ≥ ${filters.minRating}`)
+                  if (filters?.openNow) filterDesc.push('open now')
+                  if (filters?.open24Hours) filterDesc.push('24 hours')
+                  if (filters?.maxPrice) filterDesc.push(`price ≤ ${filters.maxPrice}`)
+                  if (filters?.minPrice) filterDesc.push(`price ≥ ${filters.minPrice}`)
+                  
+                  assistantResponse = `No ${destination} found with ${filterDesc.join(', ')}. Try relaxing your criteria or searching for a different place.`
+                  continue // Skip to next tool call
+                }
+                
                 const selectedDest = filteredResults[0]
                 
                 console.log('[ChatPanel] Search results for:', destination)
                 console.log('[ChatPanel] User location:', userLocation)
                 filteredResults.slice(0, 3).forEach((r, i) => {
-                  console.log(`  ${i + 1}. ${r.name} - ${r.distance ? (r.distance / 1000).toFixed(2) + ' km' : 'no distance'}`)
+                  const ratingStr = r.rating ? ` ⭐${r.rating} (${r.userRatingsTotal || 0})` : ''
+                  const priceStr = r.priceLevel ? ` ${'$'.repeat(r.priceLevel)}` : ''
+                  const openStr = r.openNow === true ? ' 🟢' : r.openNow === false ? ' 🔴' : ''
+                  console.log(`  ${i + 1}. ${r.name}${ratingStr}${priceStr}${openStr} - ${r.distance ? (r.distance / 1000).toFixed(2) + ' km' : 'no distance'}`)
                 })
                 console.log('[ChatPanel] Selected:', selectedDest.name)
                 
@@ -424,16 +513,46 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                   })
                 }
                 
-                // Use Gemini's reasoning from the args
-                if (args?.reasoning) {
-                  assistantResponse = args.reasoning
+                // Build detailed response with place information
+                const placeDetails: string[] = []
+                
+                // Add rating info
+                if (selectedDest.rating) {
+                  placeDetails.push(`⭐ ${selectedDest.rating}/5 rating with ${selectedDest.userRatingsTotal || 0} reviews`)
                 }
+                
+                // Add price info
+                if (selectedDest.priceLevel) {
+                  const priceLabels = ['Free', 'Budget-friendly', 'Moderate', 'Upscale', 'Luxury']
+                  const priceSymbols = '$'.repeat(selectedDest.priceLevel)
+                  placeDetails.push(`💰 ${priceSymbols} (${priceLabels[selectedDest.priceLevel]})`)
+                }
+                
+                // Add open/closed status
+                if (selectedDest.openNow !== undefined) {
+                  placeDetails.push(selectedDest.openNow ? '🟢 Open now' : '🔴 Currently closed')
+                }
+                
+                // Add distance
+                if (selectedDest.distance) {
+                  placeDetails.push(`📍 ${(selectedDest.distance / 1000).toFixed(1)} km away`)
+                }
+                
+                // Combine reasoning with place details
+                let response = args?.reasoning || `Navigating to ${selectedDest.name}`
+                if (placeDetails.length > 0) {
+                  response += `\n\n${placeDetails.join(' • ')}`
+                }
+                
+                assistantResponse = response
                 
                 trackEvent('navigate_command', {
                   destination: selectedDest.name,
                   method: 'intelligent_ai',
                   reasoning: args?.reasoning,
                   routeType,
+                  rating: selectedDest.rating,
+                  priceLevel: selectedDest.priceLevel,
                 })
               }
             } catch (error) {

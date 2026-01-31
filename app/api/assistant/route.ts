@@ -11,6 +11,14 @@ const tools = {
       reasoning: z.string().describe('Why you chose this destination. IMPORTANT: If user says "another" or "different", include those words. If user says "back" or "previous", include those words to return to previous location.'),
       routeType: z.enum(['fastest', 'cheapest', 'scenic', 'default']).optional().describe('Route type: fastest (allow tolls/highways), cheapest (avoid tolls), scenic (avoid highways), default (current preferences)'),
       viaPoints: z.array(z.string()).optional().describe('Via/waypoints to route through, e.g., ["Kotputli", "Behror"] for "take me to Jaipur via Kotputli"'),
+      filters: z.object({
+        minRating: z.number().optional().describe('Minimum rating (1-5), e.g., 4.0 for "highly rated"'),
+        openNow: z.boolean().optional().describe('Must be open now (true for "open 24 hours" or "open now")'),
+        open24Hours: z.boolean().optional().describe('Open 24 hours (true for "24/7" or "24 hours")'),
+        maxPrice: z.number().optional().describe('Maximum price level (1-4), e.g., 2 for "cheap" or "affordable"'),
+        minPrice: z.number().optional().describe('Minimum price level (1-4), e.g., 3 for "upscale" or "premium"'),
+        sortBy: z.enum(['distance', 'rating', 'price']).optional().describe('Sort results by: distance (nearest), rating (highest rated), price (cheapest)'),
+      }).optional().describe('Filtering criteria for places'),
     }),
   },
   
@@ -114,6 +122,15 @@ ALWAYS USE TOOLS FOR THESE COMMANDS:
 - "heavy traffic" / "congestion ahead" → warn_traffic
 - "I prefer X" / "next time remember Y" → learn_from_feedback
 
+SMART FILTERING - USE filters PARAMETER:
+- "highest rated X" / "best rated X" / "top rated X" → set_destination with filters: {minRating: 4.0, sortBy: 'rating'}
+- "highly rated X" → set_destination with filters: {minRating: 4.0}
+- "24 hour X" / "24/7 X" / "open 24 hours" → set_destination with filters: {open24Hours: true}
+- "open now" / "currently open X" → set_destination with filters: {openNow: true}
+- "cheap X" / "affordable X" / "budget X" → set_destination with filters: {maxPrice: 2, sortBy: 'price'}
+- "expensive X" / "upscale X" / "premium X" → set_destination with filters: {minPrice: 3}
+- "nearest X" (default behavior, already sorted by distance)
+
 DO NOT respond with just "Got it!" or "Okay!" - ALWAYS call appropriate tool.
 SPECIAL: If user is already navigating to X and says "take me via Y highway", call set_destination with destination=X and routeType based on Y.
 
@@ -194,7 +211,30 @@ set_destination
       * Extract from "via" or "through" in command
       * Example: "take me to Jaipur via Kotputli" → viaPoints=['Kotputli']
       * Example: "go to Mumbai via Pune and Goa" → viaPoints=['Pune', 'Goa']
-  Example: {destination: "Jaipur", reasoning: "Taking you to Jaipur via Kotputli. Route through NH48.", viaPoints: ["Kotputli"]}
+    - filters: Object with smart filtering criteria (optional)
+      * minRating (number 1-5): Minimum rating required
+        - "highest rated" / "best rated" → minRating: 4.0, sortBy: 'rating'
+        - "highly rated" → minRating: 4.0
+        - "top rated" → minRating: 4.5, sortBy: 'rating'
+      * openNow (boolean): Must be currently open
+        - "open now" / "currently open" → openNow: true
+      * open24Hours (boolean): Must be open 24 hours
+        - "24 hour" / "24/7" / "open 24 hours" → open24Hours: true
+      * maxPrice (number 1-4): Maximum price level ($ to $$$$)
+        - "cheap" / "affordable" / "budget" → maxPrice: 2, sortBy: 'price'
+        - "inexpensive" → maxPrice: 1
+      * minPrice (number 1-4): Minimum price level
+        - "expensive" / "upscale" / "premium" → minPrice: 3
+        - "luxury" / "high-end" → minPrice: 4
+      * sortBy: 'distance'|'rating'|'price'
+        - Default is distance (nearest first)
+        - Use 'rating' for "highest rated" / "best"
+        - Use 'price' for "cheapest" / "affordable"
+  Example 1: {destination: "Jaipur", reasoning: "Taking you to Jaipur via Kotputli. Route through NH48.", viaPoints: ["Kotputli"]}
+  Example 2: {destination: "KFC", reasoning: "Found the highest rated KFC - it has 4.3 stars with great reviews!", filters: {minRating: 4.0, sortBy: "rating"}}
+  Example 3: {destination: "restaurant", reasoning: "Found a 24-hour restaurant that's currently open.", filters: {open24Hours: true}}
+  Example 4: {destination: "cafe", reasoning: "Found an affordable cafe that's open now - budget-friendly option!", filters: {maxPrice: 2, openNow: true, sortBy: "price"}}
+  NOTE: When using filters, mention WHY this place is good (e.g., "highly rated", "very affordable", "open 24/7", "currently open")
   IMPORTANT: When user selects route after comparison ("go with scenic route"), set routeType accordingly
 
 add_stop

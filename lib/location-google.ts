@@ -174,6 +174,14 @@ export async function searchNearbyPOIs(
         place.geometry.location.lng,
         place.geometry.location.lat,
       ]),
+      // Enhanced details
+      rating: place.rating,
+      userRatingsTotal: place.user_ratings_total,
+      priceLevel: place.price_level,
+      openNow: place.opening_hours?.open_now,
+      openingHours: place.opening_hours,
+      types: place.types,
+      businessStatus: place.business_status,
     }))
   } catch (error) {
     console.error('[location] Places search error:', error)
