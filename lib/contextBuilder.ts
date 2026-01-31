@@ -97,9 +97,18 @@ export async function buildNavigationContext(
     // Check if there's actually an active route
     const hasActiveRoute = !!state.currentRoute
     
+    console.log('[contextBuilder] RouteEngine state:', {
+      hasCurrentRoute: hasActiveRoute,
+      destination: state.destination,
+      source: state.source,
+      eta: state.currentETA,
+      distance: state.currentDistance
+    })
+    
     routeContext = {
       currentLocation: state.source,
       destination: state.destination,
+      destinationName: state.destinationName,
       isNavigating: hasActiveRoute,
       distanceRemaining: state.currentDistance,
       etaMinutes: state.currentETA,

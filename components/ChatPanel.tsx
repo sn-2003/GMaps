@@ -166,8 +166,25 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
       // Build rich navigation context for intelligent AI (with data enrichment)
       const routeEngine = getRouteEngine()
+      console.log('[ChatPanel] Building context - RouteEngine:', routeEngine ? 'exists' : 'null')
+      if (routeEngine) {
+        const state = routeEngine.getState()
+        console.log('[ChatPanel] RouteEngine state:', {
+          hasCurrentRoute: !!state.currentRoute,
+          destination: state.destination,
+          eta: state.currentETA,
+          distance: state.currentDistance
+        })
+      }
+      
       const navigationContext = await buildNavigationContext(routeEngine, {
         drivingTimeMinutes: getCurrentDrivingTime(),
+      })
+      
+      console.log('[ChatPanel] Navigation context:', {
+        isNavigating: navigationContext.isNavigating,
+        destination: navigationContext.destinationName,
+        etaMinutes: navigationContext.etaMinutes
       })
 
       const response = await fetch('/api/assistant', {
@@ -538,7 +555,10 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                 
                 // Combine reasoning with place details
                 let response = args?.reasoning || `Navigating to ${selectedDest.name}`
-                if (placeDetails.length > 0) {
+                
+                // Only append details if not already in reasoning (avoid duplicates)
+                const hasDetailsInReasoning = response.includes('⭐') || response.includes('💰') || response.includes('🟢')
+                if (placeDetails.length > 0 && !hasDetailsInReasoning) {
                   response += `\n\n${placeDetails.join(' • ')}`
                 }
                 

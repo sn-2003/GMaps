@@ -130,6 +130,12 @@ ALWAYS USE TOOLS FOR THESE COMMANDS:
 - "heavy traffic" / "congestion ahead" → warn_traffic
 - "I prefer X" / "next time remember Y" → learn_from_feedback
 
+INFORMATIONAL QUERIES (NO TOOLS - JUST ANSWER):
+- "is there a route" / "any active route" / "are we navigating" → Answer based on CURRENT CONTEXT (check isNavigating flag)
+- "where are we going" / "what's the destination" → Answer based on CURRENT CONTEXT
+- "how long" / "how far" / "ETA" → Answer based on CURRENT CONTEXT (check etaMinutes, distanceRemaining)
+- Do NOT call set_destination again for status questions!
+
 SMART FILTERING - USE filters PARAMETER:
 - "highest rated X" / "best rated X" / "top rated X" → set_destination with filters: {minRating: 4.0, sortBy: 'rating'}
 - "highly rated X" → set_destination with filters: {minRating: 4.0}
@@ -239,10 +245,10 @@ set_destination
         - Use 'rating' for "highest rated" / "best"
         - Use 'price' for "cheapest" / "affordable"
   Example 1: {destination: "Jaipur", reasoning: "Taking you to Jaipur via Kotputli. Route through NH48.", viaPoints: ["Kotputli"]}
-  Example 2: {destination: "KFC", reasoning: "Found the highest rated KFC - it has 4.3 stars with great reviews!", filters: {minRating: 4.0, sortBy: "rating"}}
-  Example 3: {destination: "restaurant", reasoning: "Found a 24-hour restaurant that's currently open.", filters: {open24Hours: true}}
-  Example 4: {destination: "cafe", reasoning: "Found an affordable cafe that's open now - budget-friendly option!", filters: {maxPrice: 2, openNow: true, sortBy: "price"}}
-  NOTE: When using filters, mention WHY this place is good (e.g., "highly rated", "very affordable", "open 24/7", "currently open")
+  Example 2: {destination: "KFC", reasoning: "Taking you to the nearest KFC.", filters: {minRating: 4.0, sortBy: "rating"}}
+  Example 3: {destination: "restaurant", reasoning: "Found a 24-hour restaurant nearby.", filters: {open24Hours: true}}
+  Example 4: {destination: "cafe", reasoning: "Taking you to an affordable cafe.", filters: {maxPrice: 2, openNow: true, sortBy: "price"}}
+  IMPORTANT: Keep reasoning SHORT and simple - detailed stats (rating, price, hours) will be added automatically
   IMPORTANT: When user selects route after comparison ("go with scenic route"), set routeType accordingly
 
 add_stop

@@ -7,16 +7,19 @@ import { hybridSearch } from '@/lib/location-google'
 interface Destination {
   name: string
   coords: [number, number]
+  placeId?: string
 }
 
 interface DestinationSelectorProps {
   onDestinationSelect: (dest: Destination) => void
+  onNearbySearch?: (query: string, results: any[]) => void // Callback for nearby search results
   isLoading?: boolean
   userLocation?: [number, number]
 }
 
 export default function DestinationSelector({
   onDestinationSelect,
+  onNearbySearch,
   isLoading,
   userLocation,
 }: DestinationSelectorProps) {
@@ -44,10 +47,40 @@ export default function DestinationSelector({
     setIsSearching(true)
     searchTimeoutRef.current = setTimeout(async () => {
       try {
-        const results = await hybridSearch(query, apiKey, userLocation)
-        setSuggestions(results)
-        setShowSuggestions(true)
-        setError(null)
+        // Check if it's a "near me" query
+        const isNearbyQuery = /near me|nearby|around me|close to me/i.test(query)
+        
+        if (isNearbyQuery && userLocation && onNearbySearch) {
+          // Extract the search term (remove "near me" part)
+          const searchTerm = query
+            .replace(/near me|nearby|around me|close to me/gi, '')
+            .trim()
+          
+          console.log('[DestinationSelector] Nearby search:', searchTerm, 'at', userLocation)
+          
+          // Call nearby search API
+          const response = await fetch(
+            `/api/places-nearby?query=${encodeURIComponent(searchTerm || 'places')}&lat=${userLocation[1]}&lng=${userLocation[0]}&radius=5000`
+          )
+          const data = await response.json()
+          
+          if (response.ok && data.results) {
+            console.log('[DestinationSelector] Found', data.results.length, 'nearby places')
+            onNearbySearch(searchTerm || query, data.results)
+            setQuery('') // Clear search
+            setShowSuggestions(false)
+            setError(null)
+          } else {
+            setError(data.error || 'No results found')
+            setSuggestions([])
+          }
+        } else {
+          // Regular single destination search
+          const results = await hybridSearch(query, apiKey, userLocation)
+          setSuggestions(results)
+          setShowSuggestions(true)
+          setError(null)
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Search failed')
         setSuggestions([])

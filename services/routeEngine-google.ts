@@ -26,6 +26,7 @@ export interface TurnStep {
 export interface RouteState {
   source: [number, number]
   destination: [number, number]
+  destinationName?: string // Store destination name for AI context
   waypoints: [number, number][]
   currentRoute?: google.maps.DirectionsRoute
   currentETA?: number // minutes
@@ -54,7 +55,8 @@ export class RouteEngine {
     apiKey: string,
     onETAUpdate?: (eta: number, distance: number) => void,
     onStepsUpdate?: (steps: TurnStep[], currentIndex: number) => void,
-    initialWaypoints?: Array<[number, number]>
+    initialWaypoints?: Array<[number, number]>,
+    destinationName?: string
   ) {
     if (!apiKey) {
       throw new Error('Google Maps API key is required')
@@ -67,6 +69,7 @@ export class RouteEngine {
     this.routeState = {
       source,
       destination,
+      destinationName,
       waypoints: initialWaypoints || [],
     }
 

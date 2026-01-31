@@ -5,6 +5,8 @@ import { Loader, MapPin } from 'lucide-react'
 import { getUserLocation, coordsToMapbox } from '@/lib/location-google'
 import { RouteEngine } from '@/services/routeEngine-google'
 import DestinationSelector from './DestinationSelector'
+import PlaceDetailsPanel from './PlaceDetailsPanel'
+import SearchResultsList from './SearchResultsList'
 import TurnByTurnPanel from '@/components/TurnByTurnPanel'
 import { trackEvent } from '@/lib/analytics'
 import { startProactiveMonitoring, stopProactiveMonitoring, ProactiveSuggestion } from '@/lib/proactiveMonitor'
@@ -56,6 +58,7 @@ export default function MapView() {
   const mapContainer = useRef<HTMLDivElement>(null)
   const map = useRef<google.maps.Map | null>(null)
   const currentLocationMarker = useRef<google.maps.Marker | null>(null)
+  const selectedPlaceMarker = useRef<google.maps.Marker | null>(null)
   const poiMarkers = useRef<google.maps.Marker[]>([]) // POI markers from Places API
   const tollMarkers = useRef<google.maps.Marker[]>([])
   const cameraMarkers = useRef<google.maps.Marker[]>([])
@@ -63,8 +66,10 @@ export default function MapView() {
   const airQualityOverlay = useRef<google.maps.Polygon | null>(null)
   const routePolyline = useRef<google.maps.Polyline | null>(null)
   const pendingWaypoints = useRef<Array<{ name: string; location: [number, number] }> | null>(null)
+  const searchResultMarkers = useRef<google.maps.Marker[]>([]) // Markers for search results
   const [sourceCoords, setSourceCoords] = useState<[number, number] | null>(null)
   const [destCoords, setDestCoords] = useState<[number, number] | null>(null)
+  const [destName, setDestName] = useState<string | null>(null) // Store destination name
   const [isLoadingLocation, setIsLoadingLocation] = useState(true)
   const [locationError, setLocationError] = useState<string | null>(null)
   const [isRecenteringLocation, setIsRecenteringLocation] = useState(false)
@@ -79,6 +84,9 @@ export default function MapView() {
   const [enrichedData, setEnrichedData] = useState<any>(null)
   const [weatherInfo, setWeatherInfo] = useState<string>('')
   const [airQualityInfo, setAirQualityInfo] = useState<{ aqi: number; level: string } | null>(null)
+  const [selectedPlace, setSelectedPlace] = useState<any>(null)
+  const [searchResults, setSearchResults] = useState<any[]>([]) // Multiple search results
+  const [selectedResultId, setSelectedResultId] = useState<string | null>(null)
 
   // Listen for direct destination setting from ChatPanel
   useEffect(() => {
@@ -96,6 +104,7 @@ export default function MapView() {
       }
       
       setDestCoords(dest.coords)
+      setDestName(dest.name) // Store destination name
     }
 
     const handleCancelNavigation = () => {
@@ -245,7 +254,7 @@ export default function MapView() {
 
     const drawRouteAndInit = async () => {
       try {
-        console.log('[MapView] Drawing route...')
+        console.log('[MapView] Drawing route from', sourceCoords, 'to', destCoords)
         
         // Clean up existing RouteEngine before creating a new one
         if (globalRouteEngine) {
@@ -272,6 +281,7 @@ export default function MapView() {
           console.log('[MapView] Initializing RouteEngine with', initialWaypoints.length, 'waypoints:', pendingWaypoints.current?.map(w => w.name))
         }
         
+        console.log('[MapView] Creating RouteEngine instance with destination:', destName)
         globalRouteEngine = new RouteEngine(
           map.current!,
           sourceCoords,
@@ -285,7 +295,8 @@ export default function MapView() {
             setSteps(newSteps)
             setCurrentStepIndex(idx)
           },
-          initialWaypoints
+          initialWaypoints,
+          destName || undefined // Pass destination name
         )
         console.log('[MapView] RouteEngine initialized')
         
@@ -343,14 +354,174 @@ export default function MapView() {
         console.log('[MapView] Stopped proactive monitoring')
       }
     }
-  }, [sourceCoords, destCoords, isMapLoaded])
+  }, [sourceCoords, destCoords, destName, isMapLoaded])
 
-  const handleDestinationSelect = (dest: { name: string; coords: [number, number] }) => {
+  const handleDestinationSelect = (dest: any) => {
+    // Clear any existing search results
+    clearSearchResults()
+    
+    // Show place details panel instead of directly navigating
+    setSelectedPlace(dest)
+    console.log('[MapView] Place selected for details:', dest.name)
+    
+    // Center map on selected place
+    if (map.current) {
+      map.current.panTo({ lat: dest.coords[1], lng: dest.coords[0] })
+      map.current.setZoom(15)
+      
+      // Add marker for selected place
+      if (selectedPlaceMarker.current) {
+        selectedPlaceMarker.current.setMap(null)
+      }
+      
+      selectedPlaceMarker.current = new google.maps.Marker({
+        position: { lat: dest.coords[1], lng: dest.coords[0] },
+        map: map.current,
+        title: dest.name,
+        animation: google.maps.Animation.DROP,
+        icon: {
+          url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`
+            <svg width="32" height="40" viewBox="0 0 32 40" xmlns="http://www.w3.org/2000/svg">
+              <path d="M16 0C7.2 0 0 7.2 0 16c0 11 16 24 16 24s16-13 16-24C32 7.2 24.8 0 16 0z" fill="#EA4335"/>
+              <circle cx="16" cy="16" r="6" fill="white"/>
+            </svg>
+          `),
+          scaledSize: new google.maps.Size(32, 40),
+          anchor: new google.maps.Point(16, 40),
+        },
+      })
+    }
+  }
+  
+  const handleStartNavigation = (dest: { name: string; coords: [number, number] }) => {
     setDestCoords(dest.coords)
-    console.log('[MapView] Destination selected:', dest.name, dest.coords)
+    setDestName(dest.name) // Store destination name
+    setSelectedPlace(null) // Close panel
+    
+    // Remove selected place marker
+    if (selectedPlaceMarker.current) {
+      selectedPlaceMarker.current.setMap(null)
+      selectedPlaceMarker.current = null
+    }
+    
+    // Clear search results
+    clearSearchResults()
+    
+    console.log('[MapView] Navigation started to:', dest.name, dest.coords)
     if (onDestinationSetCallback) {
       onDestinationSetCallback(dest)
     }
+  }
+
+  const handleNearbySearch = (query: string, results: any[]) => {
+    console.log('[MapView] Nearby search results:', results.length, 'places for', query)
+    console.log('[MapView] Results:', results)
+    
+    // Calculate distances from user location
+    if (sourceCoords) {
+      results = results.map(result => ({
+        ...result,
+        distance: calculateDistance(sourceCoords, result.coords)
+      }))
+      // Sort by distance
+      results.sort((a, b) => (a.distance || 0) - (b.distance || 0))
+    }
+    
+    console.log('[MapView] Setting search results state with', results.length, 'items')
+    setSearchResults(results)
+    setSelectedResultId(null)
+    
+    // Display markers for all results
+    displaySearchResultMarkers(results)
+    
+    // Fit map to show all results
+    if (map.current && results.length > 0) {
+      const bounds = new google.maps.LatLngBounds()
+      results.forEach(result => {
+        bounds.extend({ lat: result.coords[1], lng: result.coords[0] })
+      })
+      if (sourceCoords) {
+        bounds.extend({ lat: sourceCoords[1], lng: sourceCoords[0] })
+      }
+      map.current.fitBounds(bounds, 50)
+    }
+  }
+
+  const calculateDistance = (from: [number, number], to: [number, number]) => {
+    // Haversine formula
+    const R = 6371e3 // Earth radius in meters
+    const φ1 = (from[1] * Math.PI) / 180
+    const φ2 = (to[1] * Math.PI) / 180
+    const Δφ = ((to[1] - from[1]) * Math.PI) / 180
+    const Δλ = ((to[0] - from[0]) * Math.PI) / 180
+
+    const a = Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+      Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2)
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+
+    return R * c // Distance in meters
+  }
+
+  const displaySearchResultMarkers = (results: any[]) => {
+    // Clear existing markers only (not the search results state)
+    searchResultMarkers.current.forEach(marker => marker.setMap(null))
+    searchResultMarkers.current = []
+    
+    if (!map.current) return
+    
+    results.forEach((result, index) => {
+      const marker = new google.maps.Marker({
+        position: { lat: result.coords[1], lng: result.coords[0] },
+        map: map.current!,
+        title: result.name,
+        label: {
+          text: (index + 1).toString(),
+          color: 'white',
+          fontSize: '12px',
+          fontWeight: 'bold',
+        },
+        icon: {
+          url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`
+            <svg width="32" height="40" viewBox="0 0 32 40" xmlns="http://www.w3.org/2000/svg">
+              <path d="M16 0C7.2 0 0 7.2 0 16c0 11 16 24 16 24s16-13 16-24C32 7.2 24.8 0 16 0z" fill="#EA4335"/>
+              <circle cx="16" cy="16" r="8" fill="white"/>
+            </svg>
+          `),
+          scaledSize: new google.maps.Size(32, 40),
+          anchor: new google.maps.Point(16, 40),
+        },
+      })
+      
+      marker.addListener('click', () => {
+        handleSearchResultClick(result)
+      })
+      
+      searchResultMarkers.current.push(marker)
+    })
+  }
+
+  const clearSearchResults = () => {
+    // Remove all search result markers
+    searchResultMarkers.current.forEach(marker => marker.setMap(null))
+    searchResultMarkers.current = []
+    setSearchResults([])
+    setSelectedResultId(null)
+  }
+
+  const handleSearchResultClick = (result: any) => {
+    console.log('[MapView] Search result clicked:', result.name)
+    setSelectedResultId(result.placeId)
+    setSelectedPlace(result)
+    
+    // Center map on selected result
+    if (map.current) {
+      map.current.panTo({ lat: result.coords[1], lng: result.coords[0] })
+      map.current.setZoom(16)
+    }
+  }
+
+  const handleSearchResultNavigate = (result: any) => {
+    handleStartNavigation({ name: result.name, coords: result.coords })
   }
 
   const handleRecenterLocation = async () => {
@@ -643,17 +814,50 @@ export default function MapView() {
     <div className="relative w-full h-full">
       <div ref={mapContainer} className="w-full h-full" />
 
+      {/* Place Details Panel */}
+      {selectedPlace && (
+        <PlaceDetailsPanel
+          place={selectedPlace}
+          onClose={() => {
+            setSelectedPlace(null)
+            // Don't remove marker or clear search results - just close the panel
+            // The search results list will reappear automatically
+            // Only remove the red pin marker if there are no search results
+            if (searchResults.length === 0 && selectedPlaceMarker.current) {
+              selectedPlaceMarker.current.setMap(null)
+              selectedPlaceMarker.current = null
+            }
+          }}
+          onNavigate={handleStartNavigation}
+        />
+      )}
+
       {/* Search bar */}
       {!isLoadingLocation && (
         <div className="absolute top-4 left-4 right-4 z-30 flex gap-2">
           <div className="flex-1 max-w-sm">
             <DestinationSelector
               onDestinationSelect={handleDestinationSelect}
+              onNearbySearch={handleNearbySearch}
               isLoading={false}
               userLocation={sourceCoords || undefined}
             />
           </div>
         </div>
+      )}
+
+      {/* Search Results List - Hide when place details are shown */}
+      {searchResults.length > 0 && !selectedPlace && (
+        <>
+          {console.log('[MapView] Rendering SearchResultsList with', searchResults.length, 'results')}
+          <SearchResultsList
+            results={searchResults}
+            onResultClick={handleSearchResultClick}
+            onNavigate={handleSearchResultNavigate}
+            onClose={clearSearchResults}
+            selectedPlaceId={selectedResultId}
+          />
+        </>
       )}
 
       {/* Map controls */}
