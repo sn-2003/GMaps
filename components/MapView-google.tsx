@@ -45,6 +45,13 @@ export function setDestinationDirect(dest: { name: string; coords: [number, numb
   window.dispatchEvent(event)
 }
 
+export function cancelNavigation() {
+  console.log('[MapView] cancelNavigation called')
+  // Dispatch custom event to trigger exit
+  const event = new CustomEvent('cancelNavigation')
+  window.dispatchEvent(event)
+}
+
 export default function MapView() {
   const mapContainer = useRef<HTMLDivElement>(null)
   const map = useRef<google.maps.Map | null>(null)
@@ -91,8 +98,17 @@ export default function MapView() {
       setDestCoords(dest.coords)
     }
 
+    const handleCancelNavigation = () => {
+      console.log('[MapView] Received cancelNavigation event')
+      handleExitDirections()
+    }
+
     window.addEventListener('setDestinationDirect', handleSetDestinationDirect)
-    return () => window.removeEventListener('setDestinationDirect', handleSetDestinationDirect)
+    window.addEventListener('cancelNavigation', handleCancelNavigation)
+    return () => {
+      window.removeEventListener('setDestinationDirect', handleSetDestinationDirect)
+      window.removeEventListener('cancelNavigation', handleCancelNavigation)
+    }
   }, [])
 
   // Listen for AQI data updates (without displaying intrusive overlay)
@@ -603,7 +619,7 @@ export default function MapView() {
       globalRouteEngine = null
     }
 
-    console.log('[MapView] Directions exited')
+    console.log('[MapView] Directions exited - route cleared')
     trackEvent('route_ended', {
       eta_minutes: currentETA ? Math.round(currentETA) : null,
       distance_km: currentDistance ? Number((currentDistance / 1000).toFixed(1)) : null,

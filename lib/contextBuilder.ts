@@ -85,29 +85,39 @@ export async function buildNavigationContext(
   const dayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][dayOfWeek]
   
   // Route context from engine
-  let routeContext: Partial<NavigationContext> = {}
+  let routeContext: Partial<NavigationContext> = {
+    isNavigating: false, // Default to false
+  }
   let enrichedData: EnrichedRouteData | undefined
   let enrichedSummary: string | undefined
   
   if (routeEngine) {
     const state = routeEngine.getState()
+    
+    // Check if there's actually an active route
+    const hasActiveRoute = !!state.currentRoute
+    
     routeContext = {
       currentLocation: state.source,
       destination: state.destination,
-      isNavigating: !!state.currentRoute,
+      isNavigating: hasActiveRoute,
       distanceRemaining: state.currentDistance,
       etaMinutes: state.currentETA,
     }
     
-    // Calculate progress if we have distance
-    if (state.currentDistance && additionalData?.distanceTraveled) {
-      const totalDistance = state.currentDistance + additionalData.distanceTraveled
-      routeContext.progressPercentage = (additionalData.distanceTraveled / totalDistance) * 100
-    }
+    // Only process route data if there's an active route
+    if (!hasActiveRoute) {
+      console.log('[contextBuilder] No active route - skipping enrichment')
+    } else {
+      // Calculate progress if we have distance
+      if (state.currentDistance && additionalData?.distanceTraveled) {
+        const totalDistance = state.currentDistance + additionalData.distanceTraveled
+        routeContext.progressPercentage = (additionalData.distanceTraveled / totalDistance) * 100
+      }
     
-    // ========== ENRICH ROUTE DATA (NEW) ==========
-    if (state.currentRoute && state.source && state.destination) {
-      try {
+      // ========== ENRICH ROUTE DATA (NEW) ==========
+      if (state.currentRoute && state.source && state.destination) {
+        try {
         console.log('[contextBuilder] Enriching route with multi-source data...')
         enrichedData = await enrichRouteData(
           state.currentRoute,
@@ -198,6 +208,7 @@ export async function buildNavigationContext(
       } catch (error) {
         console.error('[contextBuilder] Failed to enrich route:', error)
       }
+      }
     }
   }
   
@@ -248,6 +259,8 @@ export function formatContextForAI(context: NavigationContext): string {
     if (context.distanceRemaining) {
       parts.push(`📏 Distance remaining: ${(context.distanceRemaining / 1000).toFixed(1)} km`)
     }
+  } else {
+    parts.push(`📍 No active route - not currently navigating`)
   }
   
   // ========== ENRICHED ROUTE DATA (NEW) ==========

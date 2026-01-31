@@ -88,6 +88,13 @@ const tools = {
       response: z.string().describe('Your response acknowledging the feedback'),
     }),
   },
+  
+  cancel_navigation: {
+    description: 'Cancel/exit current navigation and clear the route. Use when user says "cancel", "exit", "stop navigation", "clear route", "end directions".',
+    inputSchema: z.object({
+      confirmation: z.string().describe('Brief confirmation message to the user'),
+    }),
+  },
 }
 
 export async function POST(req: Request) {
@@ -115,6 +122,7 @@ ALWAYS USE TOOLS FOR THESE COMMANDS:
 - "go back" / "previous one" / "take me back" → set_destination with reasoning mentioning "back" or "previous"
 - "take me to X via Y" / "go to X through Y" → set_destination with viaPoints=['Y']
 - "take me via [highway]" (already navigating) → set_destination with same destination, routeType='fastest'
+- "cancel" / "exit" / "stop navigation" / "clear route" / "end directions" → cancel_navigation
 - "compare routes" / "show options" / "analyze routes" / "what routes available" → analyze_route_options
 - "add stop" / "find fuel" / "need coffee" / "petrol pump" (ONLY if already navigating) → add_stop
 - "how many tolls" / "what's traffic" / "is it safe" → explain_route_intelligence
@@ -507,6 +515,8 @@ function formatContext(context: any): string {
     if (context.etaMinutes) {
       parts.push(`⏱️ ETA: ${context.etaMinutes} minutes (${context.distanceRemaining ? (context.distanceRemaining / 1000).toFixed(1) + ' km' : 'calculating...'})`)
     }
+  } else {
+    parts.push(`📍 No active route - user is NOT currently navigating`)
   }
   
   // Driving status

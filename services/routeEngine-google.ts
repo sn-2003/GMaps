@@ -541,10 +541,20 @@ export class RouteEngine {
   }
 
   /**
-   * Clear route from map
+   * Clear route from map and reset state
    */
   clearRoute(): void {
     this.directionsRenderer.setDirections({ routes: [] } as any)
+    
+    // Reset route state to remove active route
+    this.routeState.currentRoute = undefined
+    this.routeState.currentETA = undefined
+    this.routeState.currentDistance = undefined
+    this.routeState.currentSteps = undefined
+    this.routeState.currentStepIndex = undefined
+    this.routeState.lastDecisionTrace = undefined
+    
+    console.log('[RouteEngine] Route cleared and state reset')
   }
 
   /**

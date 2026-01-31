@@ -4,7 +4,7 @@ import React from "react"
 
 import { useState, useRef, useEffect } from 'react'
 import { Mic, Send, ChevronDown, ChevronUp, Volume2, VolumeX } from 'lucide-react'
-import { getRouteEngine, setDestinationDirect } from './MapView-google'
+import { getRouteEngine, setDestinationDirect, cancelNavigation } from './MapView-google'
 import { hybridSearch } from '@/lib/location-google'
 import { speak, isSpeechEnabled, setSpeechEnabled } from '@/lib/speech'
 import {
@@ -603,7 +603,8 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             const category = args?.category || 'stop'
             
             // Validate that a route exists
-            if (!routeEngine) {
+            const hasActiveRoute = routeEngine?.getState()?.currentRoute
+            if (!routeEngine || !hasActiveRoute) {
               console.warn('[ChatPanel] add_stop called with no active route')
               assistantResponse = `I can't add a stop without an active route. Let me take you there instead: "${category}"`
               
@@ -679,6 +680,23 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
               }
             } catch (error) {
               console.error('[ChatPanel] Error correcting route:', error)
+            }
+          } else if (callName === 'cancel_navigation') {
+            // Clear the route and exit navigation
+            const routeEngine = getRouteEngine()
+            if (routeEngine) {
+              // Use the exported function to properly exit directions
+              cancelNavigation()
+              console.log('[ChatPanel] Navigation cancelled by AI command')
+              
+              // Use AI's confirmation message
+              assistantResponse = args?.confirmation || 'Navigation cancelled. Route cleared.'
+              
+              trackEvent('navigation_cancelled', {
+                method: 'ai_voice_command',
+              })
+            } else {
+              assistantResponse = 'No active navigation to cancel.'
             }
           } else if (callName === 'set_preference') {
             const avoidRule = args?.avoid
