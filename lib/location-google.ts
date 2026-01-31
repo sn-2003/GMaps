@@ -201,8 +201,19 @@ export async function hybridSearch(
       searchNearbyPOIs(query, apiKey, userLocation, 20000), // 20km radius
     ])
 
-    // Combine and deduplicate by place ID
-    const combined = [...geocodeResults, ...poiResults]
+    // Combine results - prioritize POIs for generic searches (they're usually closer)
+    let combined: GeocodeResult[]
+    const isGenericSearch = /^(cafe|restaurant|gas.station|hospital|atm|pharmacy|kfc|mcdonald|starbucks|petrol|fuel)/i.test(query)
+    
+    if (isGenericSearch && poiResults.length > 0) {
+      // For generic searches, prioritize nearby POIs
+      combined = [...poiResults, ...geocodeResults]
+    } else {
+      // For specific addresses, prioritize geocode results
+      combined = [...geocodeResults, ...poiResults]
+    }
+    
+    // Deduplicate by place ID
     const uniqueMap = new Map<string, GeocodeResult>()
     
     combined.forEach((result) => {
@@ -212,9 +223,9 @@ export async function hybridSearch(
       }
     })
 
-    // Sort by distance and return top 15
+    // Sort by distance (nearest first) and return top 15
     return Array.from(uniqueMap.values())
-      .sort((a, b) => (a.distance || 0) - (b.distance || 0))
+      .sort((a, b) => (a.distance || Infinity) - (b.distance || Infinity))
       .slice(0, 15)
   } catch (error) {
     console.error('[location] Hybrid search error:', error)

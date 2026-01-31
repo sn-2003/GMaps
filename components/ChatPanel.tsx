@@ -51,6 +51,36 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
   const [speechEnabled, setSpeechEnabledState] = useState(true)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const recognitionRef = useRef<SpeechRecognition | null>(null)
+  const [userLocation, setUserLocation] = useState<[number, number] | null>(null)
+  const [destinationHistory, setDestinationHistory] = useState<Array<{ name: string; coords: [number, number]; timestamp: Date }>>([])
+
+  // Get user's current location
+  useEffect(() => {
+    const updateLocation = () => {
+      const routeEngine = getRouteEngine()
+      if (routeEngine) {
+        const state = routeEngine.getState()
+        if (state.source) {
+          setUserLocation(state.source)
+          return
+        }
+      }
+      
+      // Fallback to browser geolocation
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            setUserLocation([position.coords.longitude, position.coords.latitude])
+          },
+          (error) => console.warn('[ChatPanel] Geolocation error:', error)
+        )
+      }
+    }
+    
+    updateLocation()
+    const interval = setInterval(updateLocation, 30000) // Update every 30s
+    return () => clearInterval(interval)
+  }, [])
 
   // Initialize Web Speech API
   useEffect(() => {
@@ -253,7 +283,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
               if (viaPoints.length > 0) {
                 console.log('[ChatPanel] Processing via points:', viaPoints)
                 for (const viaPoint of viaPoints) {
-                  const viaResults = await hybridSearch(viaPoint, apiKey)
+                  const viaResults = await hybridSearch(viaPoint, apiKey, userLocation || undefined)
                   if (viaResults.length > 0) {
                     waypoints.push({
                       name: viaResults[0].name,
@@ -264,9 +294,84 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                 }
               }
               
-              const results = await hybridSearch(destination, apiKey)
-              if (results.length > 0) {
-                const selectedDest = results[0]
+              const results = await hybridSearch(destination, apiKey, userLocation || undefined)
+              
+              // Handle special cases: "another", "different", "go back", "previous"
+              let filteredResults = results
+              const routeEngine = getRouteEngine()
+              const reasoning = args?.reasoning?.toLowerCase() || ''
+              
+              // Check if user wants to go back to previous destination
+              if ((reasoning.includes('back') || reasoning.includes('previous')) && destinationHistory.length > 0) {
+                console.log('[ChatPanel] User wants to go BACK to previous destination')
+                const previousDest = destinationHistory[destinationHistory.length - 1]
+                console.log('[ChatPanel] Returning to:', previousDest.name)
+                
+                // Remove from history since we're going back to it
+                setDestinationHistory(prev => prev.slice(0, -1))
+                
+                setDestinationDirect({
+                  name: previousDest.name,
+                  coords: previousDest.coords,
+                })
+                
+                assistantResponse = args?.reasoning || `Going back to ${previousDest.name}`
+                trackEvent('navigate_command', {
+                  destination: previousDest.name,
+                  method: 'intelligent_ai',
+                  reasoning: 'go_back',
+                })
+                continue // Skip rest of destination logic
+              }
+              
+              // Filter out current destination and recent history if user wants "another"
+              if (routeEngine && (reasoning.includes('another') || reasoning.includes('different'))) {
+                const currentState = routeEngine.getState()
+                const currentDestCoords = currentState.destination
+                
+                console.log('[ChatPanel] User wants ANOTHER location, filtering out current + recent history')
+                
+                // Build list of coordinates to exclude
+                const excludeCoords: [number, number][] = []
+                if (currentDestCoords) {
+                  excludeCoords.push(currentDestCoords)
+                }
+                
+                // Also exclude recent history (last 5 minutes)
+                const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000)
+                destinationHistory.forEach(h => {
+                  if (h.timestamp > fiveMinutesAgo) {
+                    excludeCoords.push(h.coords)
+                  }
+                })
+                
+                console.log('[ChatPanel] Excluding', excludeCoords.length, 'recent locations')
+                
+                // Filter out destinations within 100m of any excluded location
+                filteredResults = results.filter(r => {
+                  return excludeCoords.every(excludeCoord => {
+                    const distance = Math.sqrt(
+                      Math.pow(r.coords[0] - excludeCoord[0], 2) +
+                      Math.pow(r.coords[1] - excludeCoord[1], 2)
+                    ) * 111000 // rough conversion to meters
+                    const isDifferent = distance > 100
+                    if (!isDifferent) {
+                      console.log(`[ChatPanel] Filtering out: ${r.name} (${distance.toFixed(0)}m from excluded location)`)
+                    }
+                    return isDifferent
+                  })
+                })
+              }
+              
+              if (filteredResults.length > 0) {
+                const selectedDest = filteredResults[0]
+                
+                console.log('[ChatPanel] Search results for:', destination)
+                console.log('[ChatPanel] User location:', userLocation)
+                filteredResults.slice(0, 3).forEach((r, i) => {
+                  console.log(`  ${i + 1}. ${r.name} - ${r.distance ? (r.distance / 1000).toFixed(2) + ' km' : 'no distance'}`)
+                })
+                console.log('[ChatPanel] Selected:', selectedDest.name)
                 
                 console.log('[ChatPanel] Setting destination with waypoints:', { 
                   destination: selectedDest.name,
@@ -279,6 +384,19 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                   ...selectedDest,
                   waypoints: waypoints.length > 0 ? waypoints : undefined
                 })
+                
+                // Add to history if this is a new destination
+                if (routeEngine) {
+                  const currentState = routeEngine.getState()
+                  if (currentState.destination) {
+                    // Save current destination to history before changing
+                    const currentDestName = 'Previous Location' // Could be enhanced to track actual names
+                    setDestinationHistory(prev => [
+                      ...prev,
+                      { name: currentDestName, coords: currentState.destination, timestamp: new Date() }
+                    ])
+                  }
+                }
                 
                 // Handle route type preferences if specified
                 if (routeType !== 'default' && routeEngine && waypoints.length === 0) {
@@ -364,7 +482,27 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             })
           } else if (callName === 'add_stop') {
             const category = args?.category || 'stop'
-            if (!routeEngine) continue
+            
+            // Validate that a route exists
+            if (!routeEngine) {
+              console.warn('[ChatPanel] add_stop called with no active route')
+              assistantResponse = `I can't add a stop without an active route. Let me take you there instead: "${category}"`
+              
+              // Re-interpret as set_destination
+              console.log('[ChatPanel] Converting add_stop to set_destination')
+              try {
+                const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
+                const results = await hybridSearch(category, apiKey, userLocation || undefined)
+                if (results.length > 0) {
+                  setDestinationDirect(results[0])
+                  assistantResponse = `Taking you to ${results[0].name}`
+                }
+              } catch (error) {
+                console.error('[ChatPanel] Error searching for destination:', error)
+                assistantResponse = `I couldn't find "${category}". Please try again with a more specific location.`
+              }
+              continue
+            }
             
             try {
               const result = await routeEngine.addStop(category)

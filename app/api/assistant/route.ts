@@ -8,7 +8,7 @@ const tools = {
     description: 'Set or change the destination for navigation. Use when user explicitly mentions a place to go.',
     inputSchema: z.object({
       destination: z.string().describe('User provided destination text, e.g., "Delhi airport"'),
-      reasoning: z.string().describe('Why you chose this destination and any route considerations'),
+      reasoning: z.string().describe('Why you chose this destination. IMPORTANT: If user says "another" or "different", include those words. If user says "back" or "previous", include those words to return to previous location.'),
       routeType: z.enum(['fastest', 'cheapest', 'scenic', 'default']).optional().describe('Route type: fastest (allow tolls/highways), cheapest (avoid tolls), scenic (avoid highways), default (current preferences)'),
       viaPoints: z.array(z.string()).optional().describe('Via/waypoints to route through, e.g., ["Kotputli", "Behror"] for "take me to Jaipur via Kotputli"'),
     }),
@@ -23,9 +23,9 @@ const tools = {
   },
   
   add_stop: {
-    description: 'Add a waypoint/stop. Consider user preferences and recommend specific places when possible.',
+    description: 'Add a waypoint/stop along an EXISTING active route. CRITICAL: Only use if user is currently navigating. If NO route exists, use set_destination instead to start navigation.',
     inputSchema: z.object({
-      category: z.string().describe('Category or type, e.g., "cafe", "petrol pump"'),
+      category: z.string().describe('Category or type, e.g., "cafe", "petrol pump", "McDonald\'s"'),
       reasoning: z.string().describe('Why this stop makes sense (location, timing, user preferences)'),
       specificPlace: z.string().optional().describe('Specific place name if recommending based on user history or ratings'),
     }),
@@ -103,10 +103,12 @@ COMMAND RECOGNITION - READ THIS FIRST
 
 ALWAYS USE TOOLS FOR THESE COMMANDS:
 - "take me to X" / "navigate to X" / "go to X" → set_destination
+- "take me to another X" / "different X" / "change to X" → set_destination (REPLACE destination, not add stop)
+- "go back" / "previous one" / "take me back" → set_destination with reasoning mentioning "back" or "previous"
 - "take me to X via Y" / "go to X through Y" → set_destination with viaPoints=['Y']
 - "take me via [highway]" (already navigating) → set_destination with same destination, routeType='fastest'
 - "compare routes" / "show options" / "analyze routes" / "what routes available" → analyze_route_options
-- "add stop" / "find fuel" / "need coffee" / "petrol pump" → add_stop
+- "add stop" / "find fuel" / "need coffee" / "petrol pump" (ONLY if already navigating) → add_stop
 - "how many tolls" / "what's traffic" / "is it safe" → explain_route_intelligence
 - "avoid tolls" / "no highways" / "prefer X" → set_preference
 - "heavy traffic" / "congestion ahead" → warn_traffic
@@ -295,8 +297,35 @@ AMBIGUOUS DESTINATIONS:
   → Use context (user location, time of day) to suggest most likely
   → If only one airport in region: Proceed with that
 
-NO ACTIVE ROUTE:
-"add a stop" (but no destination set)
+NO ACTIVE ROUTE - CRITICAL DECISION POINT:
+User says: "take me to nearest McDonald's" / "find a cafe" / "go to petrol pump"
+  → CHECK: Is there an active route? (Look at context)
+  → If NO active route: Use set_destination (start new navigation)
+  → If YES active route: Use add_stop (add to existing route)
+  
+DESTINATION CHANGE vs STOP:
+User says: "take me to another KFC" / "different McDonald's" / "change to X"
+  → This is a DESTINATION CHANGE, not a stop
+  → Always use set_destination, NOT add_stop
+  → Even if already navigating - they want to change destination
+  
+Example (CHANGE destination):
+  User: "take me to another KFC"
+  → Call: set_destination with destination="KFC" 
+  → Response: "Changing to another KFC location: [KFC Name], [distance] away"
+  
+Example (NO route):
+  User: "take me to nearest cafe"
+  → Call: set_destination with destination="cafe" 
+  → Response: "Taking you to [Cafe Name], 2.5 km away"
+  
+Example (HAS route - ADD stop):
+  User: "add a coffee stop" or "stop for coffee"
+  → Call: add_stop with category="cafe"
+  → Response: "Adding coffee stop at [Cafe Name], 500m ahead on your route"
+
+AMBIGUOUS STOP REQUEST:
+"add a stop" (but no destination set yet)
   → Response: "No active route yet. Where would you like to go first?"
   → Don't call add_stop without destination
 
