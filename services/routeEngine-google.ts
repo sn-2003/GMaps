@@ -40,6 +40,7 @@ export class RouteEngine {
   public map: google.maps.Map
   private apiKey: string
   private routeState: RouteState
+  private travelMode: google.maps.TravelMode
   private directionsService: google.maps.DirectionsService
   private directionsRenderer: google.maps.DirectionsRenderer
   private etaUpdateInterval?: NodeJS.Timeout
@@ -56,7 +57,8 @@ export class RouteEngine {
     onETAUpdate?: (eta: number, distance: number) => void,
     onStepsUpdate?: (steps: TurnStep[], currentIndex: number) => void,
     initialWaypoints?: Array<[number, number]>,
-    destinationName?: string
+    destinationName?: string,
+    travelMode?: google.maps.TravelMode
   ) {
     if (!apiKey) {
       throw new Error('Google Maps API key is required')
@@ -66,6 +68,7 @@ export class RouteEngine {
     this.apiKey = apiKey
     this.onETAUpdate = onETAUpdate
     this.onStepsUpdate = onStepsUpdate
+    this.travelMode = travelMode || google.maps.TravelMode.DRIVING
     this.routeState = {
       source,
       destination,
@@ -97,7 +100,10 @@ export class RouteEngine {
   /**
    * Recalculate route with optional preferences override
    */
-  async recalculateRoute(preferences?: { avoidTolls?: boolean; avoidHighways?: boolean }): Promise<void> {
+  async recalculateRoute(
+    preferences?: { avoidTolls?: boolean; avoidHighways?: boolean },
+    travelMode?: google.maps.TravelMode
+  ): Promise<void> {
     try {
       console.log('[RouteEngine] recalculateRoute called')
       console.log('[RouteEngine] Source:', this.routeState.source)
@@ -119,7 +125,7 @@ export class RouteEngine {
         origin: { lat: this.routeState.source[1], lng: this.routeState.source[0] },
         destination: { lat: this.routeState.destination[1], lng: this.routeState.destination[0] },
         waypoints: waypoints.length > 0 ? waypoints : undefined,
-        travelMode: google.maps.TravelMode.DRIVING,
+        travelMode: travelMode || this.travelMode,
         optimizeWaypoints: false,
         provideRouteAlternatives: false,
         avoidHighways: activePrefs.avoidHighways || false,

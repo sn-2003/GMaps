@@ -7,6 +7,7 @@ import { RouteEngine } from '@/services/routeEngine-google'
 import DestinationSelector from './DestinationSelector'
 import PlaceDetailsPanel from './PlaceDetailsPanel'
 import SearchResultsList from './SearchResultsList'
+import TransportModeSelector from './TransportModeSelector'
 import TurnByTurnPanel from '@/components/TurnByTurnPanel'
 import { trackEvent } from '@/lib/analytics'
 import { startProactiveMonitoring, stopProactiveMonitoring, ProactiveSuggestion } from '@/lib/proactiveMonitor'
@@ -65,11 +66,13 @@ export default function MapView() {
   const trafficLayer = useRef<google.maps.TrafficLayer | null>(null)
   const airQualityOverlay = useRef<google.maps.Polygon | null>(null)
   const routePolyline = useRef<google.maps.Polyline | null>(null)
+  const previewPolyline = useRef<google.maps.Polyline | null>(null) // For previewing routes in transport selector
   const pendingWaypoints = useRef<Array<{ name: string; location: [number, number] }> | null>(null)
   const searchResultMarkers = useRef<google.maps.Marker[]>([]) // Markers for search results
   const [sourceCoords, setSourceCoords] = useState<[number, number] | null>(null)
   const [destCoords, setDestCoords] = useState<[number, number] | null>(null)
   const [destName, setDestName] = useState<string | null>(null) // Store destination name
+  const [originName, setOriginName] = useState<string>('Your location') // Store origin name
   const [isLoadingLocation, setIsLoadingLocation] = useState(true)
   const [locationError, setLocationError] = useState<string | null>(null)
   const [isRecenteringLocation, setIsRecenteringLocation] = useState(false)
@@ -87,6 +90,9 @@ export default function MapView() {
   const [selectedPlace, setSelectedPlace] = useState<any>(null)
   const [searchResults, setSearchResults] = useState<any[]>([]) // Multiple search results
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null)
+  const [showTransportModeSelector, setShowTransportModeSelector] = useState(false)
+  const [pendingNavigation, setPendingNavigation] = useState<{ name: string; coords: [number, number] } | null>(null)
+  const [selectedTravelMode, setSelectedTravelMode] = useState<'DRIVING' | 'TWO_WHEELER' | 'WALKING'>('DRIVING')
 
   // Listen for direct destination setting from ChatPanel
   useEffect(() => {
@@ -234,6 +240,23 @@ export default function MapView() {
         // Add glowing current location marker
         addGlowingMarker(sourceCoords)
         
+        // Get origin address name via reverse geocoding after map is loaded
+        try {
+          const geocoder = new google.maps.Geocoder()
+          const result = await geocoder.geocode({
+            location: { lat: sourceCoords[1], lng: sourceCoords[0] }
+          })
+          if (result.results && result.results.length > 0) {
+            // Get first result which is usually the most specific address
+            const address = result.results[0].formatted_address
+            setOriginName(address)
+            console.log('[MapView] Origin address:', address)
+          }
+        } catch (geoError) {
+          console.error('[MapView] Geocoding error:', geoError)
+          // Keep default "Your location" if geocoding fails
+        }
+        
         // Notify AI Brain of current location
         const brain = getAIBrain()
         if (brain) {
@@ -281,7 +304,14 @@ export default function MapView() {
           console.log('[MapView] Initializing RouteEngine with', initialWaypoints.length, 'waypoints:', pendingWaypoints.current?.map(w => w.name))
         }
         
-        console.log('[MapView] Creating RouteEngine instance with destination:', destName)
+        console.log('[MapView] Creating RouteEngine instance with destination:', destName, 'mode:', selectedTravelMode)
+        // Two-wheeler uses DRIVING mode (follows same roads as cars)
+        const travelMode = selectedTravelMode === 'TWO_WHEELER'
+          ? google.maps.TravelMode.DRIVING
+          : selectedTravelMode === 'DRIVING' 
+          ? google.maps.TravelMode.DRIVING
+          : google.maps.TravelMode.WALKING
+        
         globalRouteEngine = new RouteEngine(
           map.current!,
           sourceCoords,
@@ -296,7 +326,8 @@ export default function MapView() {
             setCurrentStepIndex(idx)
           },
           initialWaypoints,
-          destName || undefined // Pass destination name
+          destName || undefined, // Pass destination name
+          travelMode // Pass travel mode
         )
         console.log('[MapView] RouteEngine initialized')
         
@@ -354,7 +385,7 @@ export default function MapView() {
         console.log('[MapView] Stopped proactive monitoring')
       }
     }
-  }, [sourceCoords, destCoords, destName, isMapLoaded])
+  }, [sourceCoords, destCoords, destName, selectedTravelMode, isMapLoaded])
 
   const handleDestinationSelect = (dest: any) => {
     // Clear any existing search results
@@ -394,9 +425,77 @@ export default function MapView() {
   }
   
   const handleStartNavigation = (dest: { name: string; coords: [number, number] }) => {
-    setDestCoords(dest.coords)
-    setDestName(dest.name) // Store destination name
-    setSelectedPlace(null) // Close panel
+    // Show transport mode selector instead of directly starting navigation
+    setPendingNavigation(dest)
+    setShowTransportModeSelector(true)
+  }
+
+  const handleModeChange = async (mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING') => {
+    // Update selected mode for preview and show route on map
+    console.log('[MapView] Preview mode changed to:', mode)
+    setSelectedTravelMode(mode)
+    
+    if (!pendingNavigation || !sourceCoords || !map.current) return
+
+    try {
+      const directionsService = new google.maps.DirectionsService()
+      const travelMode = mode === 'TWO_WHEELER' 
+        ? google.maps.TravelMode.DRIVING 
+        : google.maps.TravelMode[mode as 'DRIVING' | 'WALKING']
+      
+      const result = await directionsService.route({
+        origin: { lat: sourceCoords[1], lng: sourceCoords[0] },
+        destination: { lat: pendingNavigation.coords[1], lng: pendingNavigation.coords[0] },
+        travelMode: travelMode,
+      })
+
+      if (result.routes && result.routes.length > 0) {
+        const route = result.routes[0]
+        
+        // Clear existing preview polyline
+        if (previewPolyline.current) {
+          previewPolyline.current.setMap(null)
+        }
+
+        // Draw preview route
+        previewPolyline.current = new google.maps.Polyline({
+          path: route.overview_path,
+          geodesic: true,
+          strokeColor: '#1E88E5',
+          strokeOpacity: 0.8,
+          strokeWeight: 5,
+          map: map.current,
+        })
+
+        // Fit map to show the route
+        const bounds = new google.maps.LatLngBounds()
+        route.overview_path.forEach(point => bounds.extend(point))
+        map.current.fitBounds(bounds, { padding: 100 })
+
+        console.log('[MapView] Preview route drawn for', mode)
+      }
+    } catch (error) {
+      console.error('[MapView] Error fetching preview route:', error)
+    }
+  }
+
+  const handleTransportModeSelect = (mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING') => {
+    if (!pendingNavigation) return
+    
+    console.log('[MapView] Starting navigation with mode:', mode)
+    setSelectedTravelMode(mode)
+    setShowTransportModeSelector(false)
+    
+    // Clear preview polyline
+    if (previewPolyline.current) {
+      previewPolyline.current.setMap(null)
+      previewPolyline.current = null
+    }
+    
+    // Now actually start navigation with the selected mode
+    setDestCoords(pendingNavigation.coords)
+    setDestName(pendingNavigation.name)
+    setSelectedPlace(null)
     
     // Remove selected place marker
     if (selectedPlaceMarker.current) {
@@ -407,10 +506,12 @@ export default function MapView() {
     // Clear search results
     clearSearchResults()
     
-    console.log('[MapView] Navigation started to:', dest.name, dest.coords)
+    console.log('[MapView] Navigation started to:', pendingNavigation.name, pendingNavigation.coords, 'via', mode)
     if (onDestinationSetCallback) {
-      onDestinationSetCallback(dest)
+      onDestinationSetCallback(pendingNavigation)
     }
+    
+    setPendingNavigation(null)
   }
 
   const handleNearbySearch = (query: string, results: any[]) => {
@@ -829,6 +930,27 @@ export default function MapView() {
             }
           }}
           onNavigate={handleStartNavigation}
+        />
+      )}
+
+      {/* Transport Mode Selector */}
+      {showTransportModeSelector && pendingNavigation && sourceCoords && (
+        <TransportModeSelector
+          origin={sourceCoords}
+          destination={pendingNavigation.coords}
+          originName={originName}
+          destinationName={pendingNavigation.name}
+          onStartNavigation={handleTransportModeSelect}
+          onModeChange={handleModeChange}
+          onClose={() => {
+            setShowTransportModeSelector(false)
+            setPendingNavigation(null)
+            // Clear preview polyline
+            if (previewPolyline.current) {
+              previewPolyline.current.setMap(null)
+              previewPolyline.current = null
+            }
+          }}
         />
       )}
 
