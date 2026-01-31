@@ -135,14 +135,8 @@ export async function buildNavigationContext(
         
         // Display all visual enhancements on map
         if (typeof window !== 'undefined') {
-          // Display POI markers
-          if (enrichedData.nearbyPOIs.length > 0) {
-            const displayPOIs = (window as any).displayPOIMarkers
-            if (displayPOIs) {
-              displayPOIs(enrichedData.nearbyPOIs)
-              console.log(`[contextBuilder] Displayed ${enrichedData.nearbyPOIs.length} POIs on map`)
-            }
-          }
+          // POI markers disabled - too cluttered
+          // Keep POI data for AI context only
           
           // Display toll plaza markers
           if (enrichedData.tollPlazas.length > 0) {

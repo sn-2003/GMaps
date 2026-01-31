@@ -209,6 +209,19 @@ export default function MapView() {
           trafficLayer.current.setMap(map.current)
         }
 
+        // Control traffic layer visibility based on zoom level
+        map.current.addListener('zoom_changed', () => {
+          const zoom = map.current?.getZoom()
+          if (trafficLayer.current && showTrafficLayer) {
+            // Show traffic only at zoom level 11 or higher (more zoomed in)
+            if (zoom && zoom >= 11) {
+              trafficLayer.current.setMap(map.current)
+            } else {
+              trafficLayer.current.setMap(null)
+            }
+          }
+        })
+
         // Add glowing current location marker
         addGlowingMarker(sourceCoords)
         

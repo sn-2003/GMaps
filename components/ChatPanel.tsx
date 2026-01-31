@@ -533,10 +533,8 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                   placeDetails.push(selectedDest.openNow ? '🟢 Open now' : '🔴 Currently closed')
                 }
                 
-                // Add distance
-                if (selectedDest.distance) {
-                  placeDetails.push(`📍 ${(selectedDest.distance / 1000).toFixed(1)} km away`)
-                }
+                // Don't show distance - it's straight-line, not route distance
+                // The map will show actual route distance instead
                 
                 // Combine reasoning with place details
                 let response = args?.reasoning || `Navigating to ${selectedDest.name}`
