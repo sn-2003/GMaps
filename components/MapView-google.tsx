@@ -391,6 +391,12 @@ export default function MapView() {
     // Clear any existing search results
     clearSearchResults()
     
+    // Record destination selection to AI Brain
+    const brain = getAIBrain()
+    if (brain) {
+      brain.recordCommand(`destination selected: ${dest.name}`)
+    }
+    
     // Show place details panel instead of directly navigating
     setSelectedPlace(dest)
     console.log('[MapView] Place selected for details:', dest.name)
@@ -434,6 +440,12 @@ export default function MapView() {
     // Update selected mode for preview and show route on map
     console.log('[MapView] Preview mode changed to:', mode)
     setSelectedTravelMode(mode)
+    
+    // Record mode selection to AI Brain
+    const brain = getAIBrain()
+    if (brain) {
+      brain.recordCommand(`transport mode preview: ${mode}`)
+    }
     
     if (!pendingNavigation || !sourceCoords || !map.current) return
 
@@ -486,6 +498,13 @@ export default function MapView() {
     setSelectedTravelMode(mode)
     setShowTransportModeSelector(false)
     
+    // Record navigation start to AI Brain
+    const brain = getAIBrain()
+    if (brain) {
+      brain.recordCommand(`navigation started: ${pendingNavigation.name} via ${mode}`)
+      brain.recordLocationVisit(pendingNavigation.name, pendingNavigation.coords)
+    }
+    
     // Clear preview polyline
     if (previewPolyline.current) {
       previewPolyline.current.setMap(null)
@@ -517,6 +536,12 @@ export default function MapView() {
   const handleNearbySearch = (query: string, results: any[]) => {
     console.log('[MapView] Nearby search results:', results.length, 'places for', query)
     console.log('[MapView] Results:', results)
+    
+    // Record search activity to AI Brain
+    const brain = getAIBrain()
+    if (brain) {
+      brain.recordCommand(`search: ${query} (${results.length} results)`)
+    }
     
     // Calculate distances from user location
     if (sourceCoords) {
@@ -614,6 +639,12 @@ export default function MapView() {
     setSelectedResultId(result.placeId)
     setSelectedPlace(result)
     
+    // Record place view to AI Brain
+    const brain = getAIBrain()
+    if (brain) {
+      brain.recordCommand(`viewed place: ${result.name}`)
+    }
+    
     // Center map on selected result
     if (map.current) {
       map.current.panTo({ lat: result.coords[1], lng: result.coords[0] })
@@ -622,6 +653,11 @@ export default function MapView() {
   }
 
   const handleSearchResultNavigate = (result: any) => {
+    // Record navigation intent to AI Brain
+    const brain = getAIBrain()
+    if (brain) {
+      brain.recordCommand(`navigation requested: ${result.name} from search results`)
+    }
     handleStartNavigation({ name: result.name, coords: result.coords })
   }
 
