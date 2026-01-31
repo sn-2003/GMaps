@@ -155,6 +155,113 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
     if (brain) {
       brain.recordCommand(commandText)
     }
+    
+    // Check if user is asking for vehicle recommendation
+    const vehicleKeywords = /which (vehicle|mode|transport)|best (vehicle|mode|way)|recommend (vehicle|mode)|car or bike|bike or car|should i (take|use)/i
+    if (vehicleKeywords.test(commandText)) {
+      const brain = getAIBrain()
+      if (brain) {
+        const recommendation = brain.getRouteRecommendation()
+        
+        const assistantMessage: Message = {
+          id: `assistant-${Date.now()}`,
+          role: 'assistant',
+          content: recommendation,
+          timestamp: new Date(),
+        }
+        
+        setMessages((prev) => [...prev, assistantMessage])
+        setIsSending(false)
+        return
+      }
+    }
+    
+    // Check if user is asking for place recommendations from search results
+    const placeKeywords = /which (is |are )?(the )?(best|top|highest|good|better)|recommend|suggest|show me (the )?(best|top)|closest|nearest|cheapest|budget/i
+    if (placeKeywords.test(commandText) && !vehicleKeywords.test(commandText)) {
+      const brain = getAIBrain()
+      if (brain) {
+        const recommendation = brain.getSearchRecommendation(commandText)
+        
+        const assistantMessage: Message = {
+          id: `assistant-${Date.now()}`,
+          role: 'assistant',
+          content: recommendation,
+          timestamp: new Date(),
+        }
+        
+        setMessages((prev) => [...prev, assistantMessage])
+        setIsSending(false)
+        return
+      }
+    }
+    
+    // Check if user wants to start navigation
+    const navigationKeywords = /start (nav|route|navigation)|set (the )?route|let'?s go|take me|navigate now|begin|confirm|go to/i
+    if (navigationKeywords.test(commandText)) {
+      const brain = getAIBrain()
+      if (brain) {
+        // First check if asking for a specific place from search results
+        if (/highest|best|top|closest|nearest|cheapest|budget|first|1st|2nd|3rd|\d+/i.test(commandText)) {
+          const place = brain.getPlaceFromSearchResults(commandText)
+          if (place) {
+            // Trigger destination selection
+            const event = new CustomEvent('setDestinationDirect', {
+              detail: {
+                lat: place.coords.lat,
+                lng: place.coords.lng,
+                name: place.name,
+                placeId: place.placeId
+              }
+            })
+            window.dispatchEvent(event)
+            
+            const assistantMessage: Message = {
+              id: `assistant-${Date.now()}`,
+              role: 'assistant',
+              content: `Perfect! Opening transport selector for **${place.name}** 🗺️`,
+              timestamp: new Date(),
+            }
+            
+            setMessages((prev) => [...prev, assistantMessage])
+            setIsSending(false)
+            return
+          }
+        }
+        
+        // Otherwise check for pending navigation (from transport selector)
+        const pending = brain.getPendingNavigation()
+        if (pending) {
+          // Import the function
+          const { startNavigationWithMode } = await import('./MapView-google')
+          startNavigationWithMode(pending.mode)
+          
+          const modeLabel = pending.mode === 'DRIVING' ? '🚗 Car' : pending.mode === 'TWO_WHEELER' ? '🏍️ Two Wheeler' : '🚶 Walking'
+          
+          const assistantMessage: Message = {
+            id: `assistant-${Date.now()}`,
+            role: 'assistant',
+            content: `Perfect! Starting navigation to **${pending.destination.name}** via ${modeLabel}. 🗺️`,
+            timestamp: new Date(),
+          }
+          
+          setMessages((prev) => [...prev, assistantMessage])
+          setIsSending(false)
+          return
+        } else {
+          const assistantMessage: Message = {
+            id: `assistant-${Date.now()}`,
+            role: 'assistant',
+            content: 'Please select a destination and transport mode first from the map.',
+            timestamp: new Date(),
+          }
+          
+          setMessages((prev) => [...prev, assistantMessage])
+          setIsSending(false)
+          return
+        }
+      }
+    }
 
     // Call the Gemini copilot with tool calling and full conversation history
     try {

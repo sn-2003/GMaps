@@ -55,6 +55,13 @@ export function cancelNavigation() {
   window.dispatchEvent(event)
 }
 
+export function startNavigationWithMode(mode?: 'DRIVING' | 'TWO_WHEELER' | 'WALKING') {
+  console.log('[MapView] startNavigationWithMode called with mode:', mode)
+  // Dispatch custom event to trigger navigation start from transport selector
+  const event = new CustomEvent('startNavigationWithMode', { detail: { mode } })
+  window.dispatchEvent(event)
+}
+
 export default function MapView() {
   const mapContainer = useRef<HTMLDivElement>(null)
   const map = useRef<google.maps.Map | null>(null)
@@ -117,12 +124,62 @@ export default function MapView() {
       console.log('[MapView] Received cancelNavigation event')
       handleExitDirections()
     }
+    
+    const handleStartNavigationEvent = (e: any) => {
+      console.log('[MapView] Received startNavigationWithMode event')
+      const brain = getAIBrain()
+      if (brain) {
+        const pending = brain.getPendingNavigation()
+        if (pending) {
+          console.log('[MapView] Starting navigation from AI:', pending)
+          const mode = e.detail?.mode || pending.mode
+          
+          // Set state and start navigation directly
+          setSelectedTravelMode(mode)
+          setShowTransportModeSelector(false)
+          
+          // Clear preview polyline
+          if (previewPolyline.current) {
+            previewPolyline.current.setMap(null)
+            previewPolyline.current = null
+          }
+          
+          // Start navigation
+          setDestCoords(pending.destination.coords)
+          setDestName(pending.destination.name)
+          setSelectedPlace(null)
+          
+          // Remove selected place marker
+          if (selectedPlaceMarker.current) {
+            selectedPlaceMarker.current.setMap(null)
+            selectedPlaceMarker.current = null
+          }
+          
+          // Clear search results
+          clearSearchResults()
+          
+          console.log('[MapView] Navigation started to:', pending.destination.name, pending.destination.coords, 'via', mode)
+          if (onDestinationSetCallback) {
+            onDestinationSetCallback(pending.destination)
+          }
+          
+          // Clear pending from AI Brain
+          brain.setPendingNavigation(null)
+          brain.setRouteOptions([])
+          setPendingNavigation(null)
+        } else {
+          console.warn('[MapView] No pending navigation in AI Brain')
+        }
+      }
+    }
 
     window.addEventListener('setDestinationDirect', handleSetDestinationDirect)
     window.addEventListener('cancelNavigation', handleCancelNavigation)
+    window.addEventListener('startNavigationWithMode', handleStartNavigationEvent)
     return () => {
       window.removeEventListener('setDestinationDirect', handleSetDestinationDirect)
       window.removeEventListener('cancelNavigation', handleCancelNavigation)
+      window.removeEventListener('startNavigationWithMode', handleStartNavigationEvent)
     }
   }, [])
 
@@ -434,6 +491,12 @@ export default function MapView() {
     // Show transport mode selector instead of directly starting navigation
     setPendingNavigation(dest)
     setShowTransportModeSelector(true)
+    
+    // Inform AI Brain about pending navigation
+    const brain = getAIBrain()
+    if (brain) {
+      brain.setPendingNavigation(dest)
+    }
   }
 
   const handleModeChange = async (mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING') => {
@@ -445,6 +508,9 @@ export default function MapView() {
     const brain = getAIBrain()
     if (brain) {
       brain.recordCommand(`transport mode preview: ${mode}`)
+      if (pendingNavigation) {
+        brain.setPendingNavigation(pendingNavigation, mode)
+      }
     }
     
     if (!pendingNavigation || !sourceCoords || !map.current) return
@@ -557,6 +623,11 @@ export default function MapView() {
     setSearchResults(results)
     setSelectedResultId(null)
     
+    // Feed search results to AI Brain
+    if (brain) {
+      brain.setSearchResults(query, results)
+    }
+    
     // Display markers for all results
     displaySearchResultMarkers(results)
     
@@ -632,6 +703,12 @@ export default function MapView() {
     searchResultMarkers.current = []
     setSearchResults([])
     setSelectedResultId(null)
+    
+    // Clear from AI Brain
+    const brain = getAIBrain()
+    if (brain) {
+      brain.clearSearchResults()
+    }
   }
 
   const handleSearchResultClick = (result: any) => {
@@ -985,6 +1062,12 @@ export default function MapView() {
             if (previewPolyline.current) {
               previewPolyline.current.setMap(null)
               previewPolyline.current = null
+            }
+            // Clear route options and pending navigation from AI Brain
+            const brain = getAIBrain()
+            if (brain) {
+              brain.setRouteOptions([])
+              brain.setPendingNavigation(null)
             }
           }}
         />

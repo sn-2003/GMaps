@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { Car, Bike, PersonStanding, X, ArrowUpDown } from 'lucide-react'
-
+import { getAIBrain } from '@/lib/aiBrain'
 interface TransportMode {
   mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING'
   icon: any
@@ -44,6 +44,11 @@ export default function TransportModeSelector({
   useEffect(() => {
     if (onModeChange) {
       onModeChange(selectedMode)
+    }
+    // Set initial pending navigation in AI Brain
+    const brain = getAIBrain()
+    if (brain) {
+      brain.setPendingNavigation({ name: destinationName, coords: destination }, selectedMode)
     }
   }, []) // Only run on mount
 
@@ -96,6 +101,22 @@ export default function TransportModeSelector({
 
     fetchRouteEstimates()
   }, [origin, destination])
+  
+  // Update AI Brain when route options are available
+  useEffect(() => {
+    const allLoaded = modes.every(m => !m.loading)
+    if (allLoaded) {
+      const brain = getAIBrain()
+      if (brain) {
+        const routeOptions = modes.map(m => ({
+          mode: m.mode,
+          duration: m.duration || 'N/A',
+          distance: m.distance || 'N/A'
+        }))
+        brain.setRouteOptions(routeOptions)
+      }
+    }
+  }, [modes])
 
   const handleModeSelect = (mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING') => {
     setSelectedMode(mode)

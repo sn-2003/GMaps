@@ -33,10 +33,36 @@ export interface UserContext {
   recentCommands: string[]
   sessionStartTime: Date
   
+  // Route comparison data
+  currentRouteOptions: RouteOption[] | null
+  pendingDestination: { name: string; coords: [number, number] } | null
+  selectedTransportMode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING' | null
+  currentSearchResults: SearchResult[] | null
+  lastSearchQuery: string | null
+  
   // Behavioral patterns
   preferences: UserPreferences
   travelPatterns: TravelPattern[]
   routineDetected: boolean
+}
+
+export interface SearchResult {
+  placeId: string
+  name: string
+  coords: [number, number]
+  rating?: number
+  userRatingsTotal?: number
+  priceLevel?: number
+  distance?: string
+  types?: string[]
+  isOpen?: boolean
+}
+
+export interface RouteOption {
+  mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING'
+  duration: string
+  distance: string
+  durationMinutes?: number
 }
 
 export interface LocationMemory {
@@ -137,6 +163,11 @@ export class AIBrain {
       currentDestination: null,
       recentCommands: [],
       sessionStartTime: now,
+      currentRouteOptions: null,
+      pendingDestination: null,
+      selectedTransportMode: null,
+      currentSearchResults: null,
+      lastSearchQuery: null,
       preferences: this.loadPreferences(),
       travelPatterns: [],
       routineDetected: false,
@@ -447,6 +478,230 @@ export class AIBrain {
   
   public updateLocation(coords: [number, number]): void {
     this.context.currentLocation = coords
+  }
+  
+  public setRouteOptions(options: RouteOption[]): void {
+    this.context.currentRouteOptions = options
+    console.log('[AIBrain] Route options updated:', options)
+  }
+  
+  public setPendingNavigation(destination: { name: string; coords: [number, number] } | null, mode?: 'DRIVING' | 'TWO_WHEELER' | 'WALKING'): void {
+    this.context.pendingDestination = destination
+    if (mode) {
+      this.context.selectedTransportMode = mode
+    }
+    console.log('[AIBrain] Pending navigation updated:', destination?.name, mode)
+  }
+  
+  public getPendingNavigation(): { destination: { name: string; coords: [number, number] }; mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING' } | null {
+    if (!this.context.pendingDestination) return null
+    return {
+      destination: this.context.pendingDestination,
+      mode: this.context.selectedTransportMode || 'DRIVING'
+    }
+  }
+  
+  public setSearchResults(query: string, results: SearchResult[]): void {
+    this.context.currentSearchResults = results
+    this.context.lastSearchQuery = query
+    console.log('[AIBrain] Search results updated:', results.length, 'results for', query)
+  }
+  
+  public clearSearchResults(): void {
+    this.context.currentSearchResults = null
+    this.context.lastSearchQuery = null
+  }
+  
+  public getSearchRecommendation(criteria?: string): string {
+    if (!this.context.currentSearchResults || this.context.currentSearchResults.length === 0) {
+      return 'No search results available. Please search for places first.'
+    }
+    
+    const results = this.context.currentSearchResults
+    const query = this.context.lastSearchQuery || 'places'
+    
+    let recommendation = `📍 **Found ${results.length} ${query}:**\n\n`
+    
+    // Filter and sort based on criteria
+    let filtered = [...results]
+    
+    if (criteria?.toLowerCase().includes('best') || criteria?.toLowerCase().includes('highest') || criteria?.toLowerCase().includes('top')) {
+      // Sort by rating
+      filtered = filtered
+        .filter(r => r.rating && r.rating > 0)
+        .sort((a, b) => (b.rating || 0) - (a.rating || 0))
+      
+      if (filtered.length === 0) {
+        return 'No rated places found in the search results.'
+      }
+      
+      const best = filtered[0]
+      const stars = '⭐'.repeat(Math.floor(best.rating || 0))
+      
+      recommendation += `🏆 **Top Rated: ${best.name}**\n`
+      recommendation += `${stars} ${best.rating?.toFixed(1)}/5 (${best.userRatingsTotal || 0} reviews)\n`
+      if (best.distance) recommendation += `📍 ${best.distance} away\n`
+      if (best.priceLevel) recommendation += `💰 ${'₹'.repeat(best.priceLevel)}\n`
+      if (best.isOpen !== undefined) recommendation += `${best.isOpen ? '✅ Open now' : '❌ Closed'}\n`
+      
+      // Show top 3
+      if (filtered.length > 1) {
+        recommendation += '\n**Other top options:**\n'
+        filtered.slice(1, 4).forEach((place, i) => {
+          recommendation += `${i + 2}. **${place.name}** - ${place.rating?.toFixed(1)}⭐ (${place.userRatingsTotal || 0})`
+          if (place.distance) recommendation += ` - ${place.distance}`
+          recommendation += '\n'
+        })
+      }
+    } else if (criteria?.toLowerCase().includes('closest') || criteria?.toLowerCase().includes('nearest')) {
+      // Already sorted by distance usually
+      const closest = filtered[0]
+      recommendation += `📍 **Nearest: ${closest.name}**\n`
+      if (closest.distance) recommendation += `📏 ${closest.distance} away\n`
+      if (closest.rating) recommendation += `⭐ ${closest.rating.toFixed(1)}/5\n`
+    } else if (criteria?.toLowerCase().includes('cheap') || criteria?.toLowerCase().includes('budget')) {
+      // Sort by price level (lower is cheaper)
+      filtered = filtered
+        .filter(r => r.priceLevel)
+        .sort((a, b) => (a.priceLevel || 99) - (b.priceLevel || 99))
+      
+      if (filtered.length > 0) {
+        const cheapest = filtered[0]
+        recommendation += `💰 **Most Budget Friendly: ${cheapest.name}**\n`
+        if (cheapest.priceLevel) recommendation += `Price: ${'₹'.repeat(cheapest.priceLevel)}\n`
+        if (cheapest.rating) recommendation += `⭐ ${cheapest.rating.toFixed(1)}/5\n`
+        if (cheapest.distance) recommendation += `📍 ${cheapest.distance}\n`
+      }
+    } else {
+      // Show top 5 by rating
+      filtered = filtered
+        .filter(r => r.rating && r.rating > 0)
+        .sort((a, b) => (b.rating || 0) - (a.rating || 0))
+        .slice(0, 5)
+      
+      filtered.forEach((place, i) => {
+        recommendation += `${i + 1}. **${place.name}**\n`
+        if (place.rating) recommendation += `   ⭐ ${place.rating.toFixed(1)}/5 (${place.userRatingsTotal || 0} reviews)`
+        if (place.distance) recommendation += ` - ${place.distance}`
+        recommendation += '\n'
+      })
+    }
+    
+    return recommendation
+  }
+  
+  public getPlaceFromSearchResults(criteria: string): SearchResult | null {
+    if (!this.context.currentSearchResults || this.context.currentSearchResults.length === 0) {
+      return null
+    }
+    
+    const results = this.context.currentSearchResults
+    let filtered = [...results]
+    
+    // Parse criteria to find the right place
+    if (criteria.includes('top') || criteria.includes('highest') || criteria.includes('best')) {
+      // Get highest rated
+      filtered = filtered
+        .filter(r => r.rating && r.rating > 0)
+        .sort((a, b) => (b.rating || 0) - (a.rating || 0))
+      return filtered[0] || null
+    } else if (criteria.includes('closest') || criteria.includes('nearest')) {
+      // Get closest (already sorted by distance)
+      return filtered[0] || null
+    } else if (criteria.includes('cheap') || criteria.includes('budget')) {
+      // Get cheapest
+      filtered = filtered
+        .filter(r => r.priceLevel)
+        .sort((a, b) => (a.priceLevel || 99) - (b.priceLevel || 99))
+      return filtered[0] || null
+    } else if (criteria.match(/\d+/)) {
+      // Get by number (e.g., "2nd one", "3")
+      const match = criteria.match(/\d+/)
+      if (match) {
+        const index = parseInt(match[0]) - 1
+        filtered = filtered
+          .filter(r => r.rating && r.rating > 0)
+          .sort((a, b) => (b.rating || 0) - (a.rating || 0))
+        return filtered[index] || null
+      }
+    }
+    
+    // Default to first/best rated
+    filtered = filtered
+      .filter(r => r.rating && r.rating > 0)
+      .sort((a, b) => (b.rating || 0) - (a.rating || 0))
+    return filtered[0] || null
+  }
+  
+  public getRouteRecommendation(): string {
+    if (!this.context.currentRouteOptions || this.context.currentRouteOptions.length === 0) {
+      return 'No route options available currently.'
+    }
+    
+    const options = this.context.currentRouteOptions
+    const { timeOfDay, preferences } = this.context
+    
+    // Parse durations to minutes for comparison
+    const parseMinutes = (duration: string): number => {
+      const hourMatch = duration.match(/(\d+)\s*hr/)
+      const minMatch = duration.match(/(\d+)\s*min/)
+      const hours = hourMatch ? parseInt(hourMatch[1]) : 0
+      const mins = minMatch ? parseInt(minMatch[1]) : 0
+      return hours * 60 + mins
+    }
+    
+    const optionsWithMinutes = options.map(opt => ({
+      ...opt,
+      durationMinutes: parseMinutes(opt.duration)
+    })).sort((a, b) => a.durationMinutes - b.durationMinutes)
+    
+    const fastest = optionsWithMinutes[0]
+    const walking = optionsWithMinutes.find(o => o.mode === 'WALKING')
+    const driving = optionsWithMinutes.find(o => o.mode === 'DRIVING')
+    const twoWheeler = optionsWithMinutes.find(o => o.mode === 'TWO_WHEELER')
+    
+    // Build recommendation
+    let recommendation = '🚗 **Route Comparison:**\n\n'
+    
+    // Add all options
+    optionsWithMinutes.forEach(opt => {
+      const icon = opt.mode === 'DRIVING' ? '🚗' : opt.mode === 'TWO_WHEELER' ? '🏍️' : '🚶'
+      const label = opt.mode === 'DRIVING' ? 'Car' : opt.mode === 'TWO_WHEELER' ? 'Two Wheeler' : 'Walking'
+      recommendation += `${icon} **${label}**: ${opt.duration} (${opt.distance})\n`
+    })
+    
+    recommendation += '\n**Recommendation:**\n'
+    
+    // Smart recommendations based on context
+    if (walking && walking.durationMinutes <= 15) {
+      recommendation += `🚶 **Walking** is great for this short distance! Get some exercise and avoid traffic.`
+    } else if (timeOfDay === 'morning' || timeOfDay === 'evening') {
+      // Peak hours - recommend two wheeler
+      if (twoWheeler && driving) {
+        const timeSaved = driving.durationMinutes - twoWheeler.durationMinutes
+        if (timeSaved > 5) {
+          recommendation += `🏍️ **Two Wheeler** is best during peak hours! Save ${timeSaved} mins by avoiding traffic jams.`
+        } else {
+          recommendation += `🚗 **Car** or 🏍️ **Two Wheeler** are similar. Two-wheeler gives more flexibility in traffic.`
+        }
+      }
+    } else if (preferences.routeType === 'fastest') {
+      recommendation += `${fastest.mode === 'DRIVING' ? '🚗 **Car**' : fastest.mode === 'TWO_WHEELER' ? '🏍️ **Two Wheeler**' : '🚶 **Walking**'} is the fastest option at ${fastest.duration}.`
+    } else {
+      // Balanced recommendation
+      if (twoWheeler && driving) {
+        const timeDiff = Math.abs(driving.durationMinutes - twoWheeler.durationMinutes)
+        if (timeDiff <= 5) {
+          recommendation += `🏍️ **Two Wheeler** is recommended - similar time to car but more fuel efficient and easier parking.`
+        } else {
+          recommendation += `${fastest.mode === 'DRIVING' ? '🚗 **Car**' : '🏍️ **Two Wheeler**'} is the fastest option.`
+        }
+      } else {
+        recommendation += `${fastest.mode === 'DRIVING' ? '🚗 **Car**' : fastest.mode === 'TWO_WHEELER' ? '🏍️ **Two Wheeler**' : '🚶 **Walking**'} is your best choice.`
+      }
+    }
+    
+    return recommendation
   }
   
   public recordCommand(command: string): void {
