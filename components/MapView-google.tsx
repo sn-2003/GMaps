@@ -103,6 +103,19 @@ export default function MapView() {
   const [pendingNavigation, setPendingNavigation] = useState<{ name: string; coords: [number, number] } | null>(null)
   const [selectedTravelMode, setSelectedTravelMode] = useState<'DRIVING' | 'TWO_WHEELER' | 'WALKING'>('DRIVING')
   const [isNavigationView, setIsNavigationView] = useState(true) // true = close 3D view, false = overview
+  const [mapType, setMapType] = useState<'roadmap' | 'satellite'>('roadmap')
+  const [isChatPanelExpanded, setIsChatPanelExpanded] = useState(false)
+  const [isMapControlsMenuOpen, setIsMapControlsMenuOpen] = useState(false)
+
+  // Listen for chat panel state changes
+  useEffect(() => {
+    const handleChatPanelStateChange = (event: Event) => {
+      const customEvent = event as CustomEvent
+      setIsChatPanelExpanded(customEvent.detail.isExpanded)
+    }
+    window.addEventListener('chatPanelStateChange', handleChatPanelStateChange)
+    return () => window.removeEventListener('chatPanelStateChange', handleChatPanelStateChange)
+  }, [])
 
   // Listen for direct destination setting from ChatPanel
   useEffect(() => {
@@ -257,18 +270,11 @@ export default function MapView() {
         map.current = new google.maps.Map(mapContainer.current!, {
           center: { lat: sourceCoords[1], lng: sourceCoords[0] },
           zoom: 14,
-          mapTypeControl: true,
-          mapTypeControlOptions: {
-            style: google.maps.MapTypeControlStyle.DROPDOWN_MENU,
-            position: google.maps.ControlPosition.TOP_RIGHT,
-            mapTypeIds: ['roadmap', 'satellite', 'hybrid'],
-          },
-          fullscreenControl: true,
+          mapTypeControl: false,
+          fullscreenControl: false,
           streetViewControl: false,
-          zoomControl: true,
-          zoomControlOptions: {
-            position: google.maps.ControlPosition.RIGHT_BOTTOM,
-          },
+          zoomControl: false,
+          mapId: 'DEMO_MAP_ID',
           styles: [
             {
               featureType: 'poi',
@@ -503,6 +509,11 @@ export default function MapView() {
     // Show transport mode selector instead of directly starting navigation
     setPendingNavigation(dest)
     setShowTransportModeSelector(true)
+    
+    // Close search results and place details panels
+    setSearchResults([])
+    setSelectedPlace(null)
+    setSelectedResultId(null)
     
     // Inform AI Brain about pending navigation
     const brain = getAIBrain()
@@ -1310,6 +1321,17 @@ export default function MapView() {
           destinationName={pendingNavigation.name}
           onStartNavigation={handleTransportModeSelect}
           onModeChange={handleModeChange}
+          userLocation={sourceCoords}
+          onLocationUpdate={(type, location) => {
+            if (type === 'origin') {
+              setSourceCoords(location.coords)
+              setOriginName(location.name)
+            } else {
+              setPendingNavigation(location)
+            }
+            // Trigger route recalculation with current selected mode
+            handleModeChange(selectedTravelMode)
+          }}
           onClose={() => {
             setShowTransportModeSelector(false)
             setPendingNavigation(null)
@@ -1328,10 +1350,10 @@ export default function MapView() {
         />
       )}
 
-      {/* Search bar */}
-      {!isLoadingLocation && (
-        <div className="absolute top-4 left-4 right-4 z-30 flex gap-2">
-          <div className="flex-1 max-w-sm">
+      {/* Search bar - Hide during navigation */}
+      {!isLoadingLocation && !isRouteActive && (
+        <div className="absolute top-6 left-1/2 -translate-x-1/2 z-50 w-full max-w-md px-4">
+          <div className="bg-white rounded-full shadow-lg">
             <DestinationSelector
               onDestinationSelect={handleDestinationSelect}
               onNearbySearch={handleNearbySearch}
@@ -1358,16 +1380,18 @@ export default function MapView() {
 
       {/* Map controls */}
       {!isLoadingLocation && sourceCoords && (
-        <div className="absolute bottom-24 right-4 z-30 flex flex-col gap-2">
+        <div className={`absolute right-5 z-30 flex flex-col gap-3 transition-all duration-300 ${
+          isChatPanelExpanded ? 'bottom-[25rem]' : 'bottom-32'
+        }`}>
           {/* Navigation view toggle - only show during active navigation */}
           {isRouteActive && (
             <button
               onClick={toggleNavigationView}
-              className="flex items-center justify-center w-12 h-12 bg-white border border-gray-200 rounded-lg shadow-lg hover:shadow-xl transition-all"
+              className="flex items-center justify-center w-14 h-14 bg-white rounded-full shadow-xl hover:shadow-2xl active:scale-95 transition-all"
               aria-label="Toggle view mode"
               title={isNavigationView ? 'Switch to Overview' : 'Switch to Navigation'}
             >
-              <svg className={`w-6 h-6 ${isNavigationView ? 'text-gray-700' : 'text-blue-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className={`w-7 h-7 ${isNavigationView ? 'text-gray-700' : 'text-blue-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <circle cx="12" cy="12" r="10" strokeWidth={2} />
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 6v6l4 2" />
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 2v2M12 20v2M2 12h2M20 12h2" />
@@ -1375,51 +1399,164 @@ export default function MapView() {
             </button>
           )}
           
-          {/* Traffic layer toggle */}
-          <button
-            onClick={() => {
-              const newState = !showTrafficLayer
-              setShowTrafficLayer(newState)
-              if (trafficLayer.current) {
-                trafficLayer.current.setMap(newState ? map.current : null)
-              }
-            }}
-            className={`flex items-center justify-center w-12 h-12 border border-gray-200 rounded-lg shadow-lg hover:shadow-xl transition-all ${
-              showTrafficLayer ? 'bg-blue-500 text-white' : 'bg-white text-gray-600'
-            }`}
-            aria-label="Toggle traffic"
-            title="Traffic Layer"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
-            </svg>
-          </button>
+          {/* Collapsible menu during navigation */}
+          {isRouteActive ? (
+            <>
+              {/* Menu toggle button */}
+              <button
+                onClick={() => setIsMapControlsMenuOpen(!isMapControlsMenuOpen)}
+                className="flex items-center justify-center w-14 h-14 rounded-full shadow-xl hover:shadow-2xl active:scale-95 transition-all bg-white text-gray-700"
+                aria-label="Map options"
+              >
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" />
+                </svg>
+              </button>
+              
+              {/* Menu items - show when open */}
+              {isMapControlsMenuOpen && (
+                <>
+                  {/* Map type toggle */}
+                  <button
+                    onClick={() => {
+                      const newType = mapType === 'roadmap' ? 'satellite' : 'roadmap'
+                      setMapType(newType)
+                      if (map.current) {
+                        map.current.setMapTypeId(newType)
+                      }
+                    }}
+                    className="flex items-center justify-center w-14 h-14 rounded-full shadow-xl hover:shadow-2xl active:scale-95 transition-all bg-white text-gray-700"
+                    aria-label="Toggle map type"
+                  >
+                    {mapType === 'roadmap' ? (
+                      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                        <rect x="3" y="3" width="7" height="7" strokeLinecap="round" strokeLinejoin="round" />
+                        <rect x="14" y="3" width="7" height="7" strokeLinecap="round" strokeLinejoin="round" />
+                        <rect x="14" y="14" width="7" height="7" strokeLinecap="round" strokeLinejoin="round" />
+                        <rect x="3" y="14" width="7" height="7" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    ) : (
+                      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                        <rect x="4" y="4" width="16" height="16" rx="2" strokeLinecap="round" strokeLinejoin="round" />
+                        <circle cx="8.5" cy="8.5" r="1.5" fill="currentColor" />
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M20 17L16 13L12 17L8 13L4 17" />
+                      </svg>
+                    )}
+                  </button>
+                  
+                  {/* Traffic layer toggle */}
+                  <button
+                    onClick={() => {
+                      const newState = !showTrafficLayer
+                      setShowTrafficLayer(newState)
+                      if (trafficLayer.current) {
+                        trafficLayer.current.setMap(newState ? map.current : null)
+                      }
+                    }}
+                    className={`flex items-center justify-center w-14 h-14 rounded-full shadow-xl hover:shadow-2xl active:scale-95 transition-all ${
+                      showTrafficLayer ? 'bg-blue-500 text-white' : 'bg-white text-gray-700'
+                    }`}
+                    aria-label="Toggle traffic"
+                  >
+                    <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                    </svg>
+                  </button>
+                  
+                  {/* Legend toggle */}
+                  <button
+                    onClick={() => setShowLegend(!showLegend)}
+                    className={`flex items-center justify-center w-14 h-14 rounded-full shadow-xl hover:shadow-2xl active:scale-95 transition-all ${
+                      showLegend ? 'bg-purple-500 text-white' : 'bg-white text-gray-700'
+                    }`}
+                    aria-label="Toggle legend"
+                  >
+                    <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                    </svg>
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            /* Show all buttons when not navigating */
+            <>
+              {/* Map type toggle */}
+              <button
+                onClick={() => {
+                  const newType = mapType === 'roadmap' ? 'satellite' : 'roadmap'
+                  setMapType(newType)
+                  if (map.current) {
+                    map.current.setMapTypeId(newType)
+                  }
+                }}
+                className="flex items-center justify-center w-14 h-14 rounded-full shadow-xl hover:shadow-2xl active:scale-95 transition-all bg-white text-gray-700"
+                aria-label="Toggle map type"
+                title={mapType === 'roadmap' ? 'Switch to Satellite' : 'Switch to Map'}
+              >
+                {mapType === 'roadmap' ? (
+                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                    <rect x="3" y="3" width="7" height="7" strokeLinecap="round" strokeLinejoin="round" />
+                    <rect x="14" y="3" width="7" height="7" strokeLinecap="round" strokeLinejoin="round" />
+                    <rect x="14" y="14" width="7" height="7" strokeLinecap="round" strokeLinejoin="round" />
+                    <rect x="3" y="14" width="7" height="7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                ) : (
+                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                    <rect x="4" y="4" width="16" height="16" rx="2" strokeLinecap="round" strokeLinejoin="round" />
+                    <circle cx="8.5" cy="8.5" r="1.5" fill="currentColor" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M20 17L16 13L12 17L8 13L4 17" />
+                  </svg>
+                )}
+              </button>
+              
+              {/* Traffic layer toggle */}
+              <button
+                onClick={() => {
+                  const newState = !showTrafficLayer
+                  setShowTrafficLayer(newState)
+                  if (trafficLayer.current) {
+                    trafficLayer.current.setMap(newState ? map.current : null)
+                  }
+                }}
+                className={`flex items-center justify-center w-14 h-14 rounded-full shadow-xl hover:shadow-2xl active:scale-95 transition-all ${
+                  showTrafficLayer ? 'bg-blue-500 text-white' : 'bg-white text-gray-700'
+                }`}
+                aria-label="Toggle traffic"
+                title="Traffic Layer"
+              >
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                </svg>
+              </button>
+              
+              {/* Legend toggle */}
+              <button
+                onClick={() => setShowLegend(!showLegend)}
+                className={`flex items-center justify-center w-14 h-14 rounded-full shadow-xl hover:shadow-2xl active:scale-95 transition-all ${
+                  showLegend ? 'bg-purple-500 text-white' : 'bg-white text-gray-700'
+                }`}
+                aria-label="Toggle legend"
+                title="Legend"
+              >
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+              </button>
+            </>
+          )}
           
-          {/* Legend toggle */}
-          <button
-            onClick={() => setShowLegend(!showLegend)}
-            className={`flex items-center justify-center w-12 h-12 border border-gray-200 rounded-lg shadow-lg hover:shadow-xl transition-all ${
-              showLegend ? 'bg-purple-500 text-white' : 'bg-white text-gray-600'
-            }`}
-            aria-label="Toggle legend"
-            title="Legend"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-            </svg>
-          </button>
-          
-          {/* Current location button */}
+          {/* Current location button - always visible */}
           <button
             onClick={handleRecenterLocation}
             disabled={isRecenteringLocation}
-            className="flex items-center justify-center w-12 h-12 bg-white border border-gray-200 rounded-lg shadow-lg hover:shadow-xl transition-all disabled:opacity-50"
+            className="flex items-center justify-center w-14 h-14 bg-blue-500 text-white rounded-full shadow-xl hover:shadow-2xl active:scale-95 transition-all disabled:opacity-50"
             aria-label="Current location"
           >
             {isRecenteringLocation ? (
-              <Loader size={20} className="text-gray-600 animate-spin" />
+              <Loader size={22} className="animate-spin" />
             ) : (
-              <MapPin size={20} className="text-gray-600" />
+              <MapPin size={22} />
             )}
           </button>
         </div>
@@ -1543,18 +1680,20 @@ export default function MapView() {
         </div>
       )}
 
-      {/* ETA Display */}
+      {/* ETA Display - Position based on chat panel state */}
       {currentETA && currentDistance && (
-        <div className="absolute top-20 right-20 z-30 bg-card border border-border rounded-lg shadow-lg px-4 py-2">
+        <div className={`absolute z-30 bg-white border border-gray-200 rounded-2xl shadow-xl px-4 py-3 transition-all duration-300 ${
+          isChatPanelExpanded ? 'bottom-[26rem] right-4' : 'bottom-20 left-4'
+        }`}>
           <div className="flex items-center gap-3">
             <div>
-              <p className="text-xs text-muted-foreground">ETA</p>
-              <p className="text-lg font-bold">{Math.round(currentETA)} min</p>
+              <p className="text-xs text-gray-500 font-medium">ETA</p>
+              <p className="text-xl font-bold text-gray-900">{Math.round(currentETA)} min</p>
             </div>
-            <div className="h-8 w-px bg-border" />
+            <div className="h-8 w-px bg-gray-200" />
             <div>
-              <p className="text-xs text-muted-foreground">Distance</p>
-              <p className="text-lg font-bold">{(currentDistance / 1000).toFixed(1)} km</p>
+              <p className="text-xs text-gray-500 font-medium">Distance</p>
+              <p className="text-xl font-bold text-gray-900">{(currentDistance / 1000).toFixed(1)} km</p>
             </div>
           </div>
         </div>
@@ -1562,17 +1701,19 @@ export default function MapView() {
 
       {/* Turn-by-turn panel */}
       {isRouteActive && steps.length > 0 && (
-        <TurnByTurnPanel steps={steps} currentIndex={currentStepIndex} />
+        <TurnByTurnPanel steps={steps} currentIndex={currentStepIndex} userLocation={sourceCoords} />
       )}
 
-      {/* Exit button */}
+      {/* Exit button - Position based on chat panel state */}
       {isRouteActive && (
         <button
           onClick={handleExitDirections}
-          className="absolute top-20 right-4 z-30 px-3 py-2 bg-red-500 hover:bg-red-600 text-white rounded-lg shadow-lg transition-all font-medium text-sm flex items-center gap-2 active:scale-95"
+          className={`absolute z-30 px-4 py-2.5 bg-red-500 hover:bg-red-600 active:bg-red-700 text-white rounded-full shadow-xl transition-all font-semibold text-sm flex items-center gap-2 active:scale-95 ${
+            isChatPanelExpanded ? 'bottom-[26rem] left-4' : 'bottom-20 right-4'
+          }`}
         >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
           </svg>
           Exit
         </button>

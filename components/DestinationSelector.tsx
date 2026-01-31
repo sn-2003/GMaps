@@ -106,23 +106,23 @@ export default function DestinationSelector({
 
   return (
     <div className="relative w-full">
-      <div className="flex items-center gap-2 px-3 py-2 bg-background border border-input rounded-lg focus-within:ring-2 focus-within:ring-primary">
-        <Search size={18} className="text-muted-foreground" />
+      <div className="flex items-center gap-3 px-4 py-3 bg-white rounded-full shadow-md">
+        <Search size={20} className="text-gray-500 flex-shrink-0" />
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => query.length >= 2 && setShowSuggestions(true)}
-          placeholder="Search for a destination..."
-          className="flex-1 bg-transparent outline-none text-foreground placeholder-muted-foreground text-sm"
+          placeholder="Search here"
+          className="flex-1 bg-transparent outline-none text-gray-900 placeholder-gray-400 text-base"
           disabled={isLoading}
         />
-        {isSearching && <Loader size={18} className="text-primary animate-spin" />}
+        {isSearching && <Loader size={20} className="text-blue-500 animate-spin flex-shrink-0" />}
       </div>
 
       {/* Error message */}
       {error && (
-        <div className="absolute top-full left-0 right-0 mt-1 flex items-center gap-2 px-3 py-2 bg-destructive/10 text-destructive text-sm rounded-lg border border-destructive/20">
+        <div className="absolute top-full left-0 right-0 mt-2 flex items-center gap-2 px-4 py-3 bg-red-50 text-red-600 text-sm rounded-lg border border-red-200 shadow-md">
           <AlertCircle size={16} />
           {error}
         </div>
@@ -130,18 +130,24 @@ export default function DestinationSelector({
 
       {/* Suggestions dropdown */}
       {showSuggestions && suggestions.length > 0 && (
-        <div className="absolute top-full left-0 right-0 mt-1 z-50 bg-card border border-border rounded-lg shadow-lg overflow-y-auto max-h-80">
-          {suggestions.map((dest, index) => (
-            <button
-              key={index}
-              onClick={() => handleSelectDestination(dest)}
-              className="w-full flex items-center gap-3 px-3 py-2 hover:bg-secondary text-left transition-colors border-b border-border last:border-b-0"
-              disabled={isLoading}
-            >
-              <MapPin size={16} className="text-primary flex-shrink-0" />
-              <span className="text-sm text-foreground truncate">{dest.name}</span>
-            </button>
-          ))}
+        <div className="absolute top-full left-0 right-0 mt-2 z-50 bg-white rounded-2xl shadow-2xl overflow-hidden max-h-96">
+          <div className="overflow-y-auto max-h-96">
+            {suggestions.map((dest, index) => (
+              <button
+                key={index}
+                onClick={() => handleSelectDestination(dest)}
+                className="w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 active:bg-gray-100 text-left transition-colors border-b border-gray-100 last:border-b-0"
+                disabled={isLoading}
+              >
+                <div className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center flex-shrink-0">
+                  <MapPin size={20} className="text-blue-500" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium text-gray-900 truncate">{dest.name}</p>
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

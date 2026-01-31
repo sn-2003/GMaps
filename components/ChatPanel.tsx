@@ -54,6 +54,18 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
   const [userLocation, setUserLocation] = useState<[number, number] | null>(null)
   const [destinationHistory, setDestinationHistory] = useState<Array<{ name: string; coords: [number, number]; timestamp: Date }>>([])
 
+  // Emit chat panel state changes
+  useEffect(() => {
+    const event = new CustomEvent('chatPanelStateChange', { detail: { isExpanded } })
+    window.dispatchEvent(event)
+  }, [isExpanded])
+
+  // Emit chat panel state changes
+  useEffect(() => {
+    const event = new CustomEvent('chatPanelStateChange', { detail: { isExpanded } })
+    window.dispatchEvent(event)
+  }, [isExpanded])
+
   // Get user's current location
   useEffect(() => {
     const updateLocation = () => {

@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { Car, Bike, PersonStanding, X, ArrowUpDown } from 'lucide-react'
 import { getAIBrain } from '@/lib/aiBrain'
+import LocationSearchScreen from './LocationSearchScreen'
 interface TransportMode {
   mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING'
   icon: any
@@ -21,6 +22,8 @@ interface TransportModeSelectorProps {
   onModeChange?: (mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING') => void
   onClose: () => void
   onSwap?: () => void
+  onLocationUpdate?: (type: 'origin' | 'destination', location: { name: string; coords: [number, number] }) => void
+  userLocation?: [number, number]
 }
 
 export default function TransportModeSelector({
@@ -32,13 +35,23 @@ export default function TransportModeSelector({
   onModeChange,
   onClose,
   onSwap,
+  onLocationUpdate,
+  userLocation,
 }: TransportModeSelectorProps) {
   const [selectedMode, setSelectedMode] = useState<'DRIVING' | 'TWO_WHEELER' | 'WALKING'>('DRIVING')
+  const [editingField, setEditingField] = useState<'origin' | 'destination' | null>(null)
   const [modes, setModes] = useState<TransportMode[]>([
     { mode: 'DRIVING', icon: Car, label: 'Car', loading: true },
     { mode: 'TWO_WHEELER', icon: Bike, label: 'Two Wheeler', loading: true },
     { mode: 'WALKING', icon: PersonStanding, label: 'Walk', loading: true },
   ])
+
+  const handleLocationSelect = (location: { name: string; coords: [number, number] }) => {
+    if (onLocationUpdate && editingField) {
+      onLocationUpdate(editingField, location)
+    }
+    setEditingField(null)
+  }
 
   // Trigger initial preview when component mounts
   useEffect(() => {
@@ -130,56 +143,71 @@ export default function TransportModeSelector({
   }
 
   return (
-    <div className="absolute top-0 left-0 right-0 z-40 bg-background shadow-lg">
-      {/* Header with origin/destination */}
-      <div className="border-b border-border">
-        <div className="flex items-center p-3">
-          <button
-            onClick={onClose}
-            className="mr-3 p-2 hover:bg-accent rounded-full transition-colors"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="m15 18-6-6 6-6"/>
-            </svg>
-          </button>
+    <>
+      {/* Location Search Screen Overlay */}
+      {editingField && (
+        <LocationSearchScreen
+          type={editingField}
+          currentValue={editingField === 'origin' ? originName : destinationName}
+          userLocation={userLocation}
+          onSelect={handleLocationSelect}
+          onBack={() => setEditingField(null)}
+        />
+      )}
 
-          <div className="flex-1 space-y-1">
-            {/* Origin */}
-            <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 rounded-lg">
-              <div className="w-2.5 h-2.5 rounded-full bg-blue-500 flex-shrink-0"></div>
-              <span className="text-sm text-foreground truncate flex-1">{originName}</span>
-            </div>
-            
-            {/* Destination */}
-            <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 rounded-lg">
-              <div className="w-2.5 h-2.5 rounded-full bg-red-500 flex-shrink-0"></div>
-              <span className="text-sm text-foreground truncate flex-1">{destinationName}</span>
-            </div>
-          </div>
-
-          {onSwap && (
-            <button
-              onClick={onSwap}
-              className="ml-3 p-2 hover:bg-accent rounded-full transition-colors"
-              title="Swap origin and destination"
-            >
-              <ArrowUpDown size={20} className="text-muted-foreground" />
-            </button>
-          )}
-
-          <button
-            onClick={onClose}
-            className="ml-2 p-2 hover:bg-accent rounded-full transition-colors"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>
-            </svg>
-          </button>
+      {/* Transport Mode Selector */}
+      <div className="absolute bottom-0 left-0 right-0 z-50 bg-white rounded-t-3xl shadow-2xl">
+        {/* Drag handle */}
+        <div className="flex justify-center pt-3 pb-2">
+          <div className="w-12 h-1.5 bg-gray-300 rounded-full" />
         </div>
-      </div>
+
+        {/* Header with origin/destination */}
+        <div className="border-b border-gray-100">
+          <div className="flex items-center px-3 py-2">
+            <button
+              onClick={onClose}
+              className="mr-2 w-10 h-10 rounded-full bg-gray-100 hover:bg-gray-200 active:bg-gray-300 flex items-center justify-center transition-colors"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m15 18-6-6 6-6"/>
+              </svg>
+            </button>
+
+            <div className="flex-1 space-y-2">
+              {/* Origin */}
+              <button
+                onClick={() => setEditingField('origin')}
+                className="w-full flex items-center gap-3 px-3 py-2 bg-gray-50 rounded-xl hover:bg-gray-100 active:bg-gray-200 transition-colors text-left"
+              >
+                <div className="w-3 h-3 rounded-full bg-blue-500 flex-shrink-0"></div>
+                <span className="text-sm text-gray-900 font-medium truncate flex-1">{originName}</span>
+              </button>
+              
+              {/* Destination */}
+              <button
+                onClick={() => setEditingField('destination')}
+                className="w-full flex items-center gap-3 px-3 py-2 bg-gray-50 rounded-xl hover:bg-gray-100 active:bg-gray-200 transition-colors text-left"
+              >
+                <div className="w-3 h-3 rounded-full bg-red-500 flex-shrink-0"></div>
+                <span className="text-sm text-gray-900 font-semibold truncate flex-1">{destinationName}</span>
+              </button>
+            </div>
+
+            {onSwap && (
+              <button
+                onClick={onSwap}
+                className="ml-2 w-10 h-10 rounded-full bg-gray-100 hover:bg-gray-200 active:bg-gray-300 flex items-center justify-center transition-colors"
+                title="Swap origin and destination"
+              >
+                <ArrowUpDown size={20} className="text-gray-600" />
+              </button>
+            )}
+          </div>
+        </div>
 
       {/* Horizontal Transport Mode Tabs */}
-      <div className="flex items-center overflow-x-auto border-b border-border bg-background">
+      <div className="flex items-center border-b border-gray-100 bg-white">
         {modes.map((mode) => {
           const Icon = mode.icon
           const isSelected = selectedMode === mode.mode
@@ -189,24 +217,24 @@ export default function TransportModeSelector({
               key={mode.mode}
               onClick={() => !mode.loading && handleModeSelect(mode.mode)}
               disabled={mode.loading}
-              className={`flex-1 min-w-[100px] flex flex-col items-center gap-1 py-3 px-2 border-b-2 transition-all ${
+              className={`flex-1 flex flex-col items-center gap-2 py-4 border-b-4 transition-all ${
                 isSelected
-                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/30'
-                  : 'border-transparent hover:bg-accent'
+                  ? 'border-blue-500 bg-blue-50'
+                  : 'border-transparent active:bg-gray-50'
               } disabled:opacity-50 disabled:cursor-not-allowed`}
             >
               <Icon
-                size={24}
-                className={isSelected ? 'text-blue-500' : 'text-muted-foreground'}
+                size={28}
+                className={isSelected ? 'text-blue-500' : 'text-gray-400'}
               />
               {mode.loading ? (
                 <div className="flex items-center gap-1">
-                  <div className="w-1 h-1 bg-muted-foreground rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></div>
-                  <div className="w-1 h-1 bg-muted-foreground rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></div>
-                  <div className="w-1 h-1 bg-muted-foreground rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></div>
+                  <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></div>
+                  <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></div>
+                  <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></div>
                 </div>
               ) : (
-                <span className={`text-sm font-medium ${isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-foreground'}`}>
+                <span className={`text-sm font-semibold ${isSelected ? 'text-blue-600' : 'text-gray-600'}`}>
                   {mode.duration}
                 </span>
               )}
@@ -216,18 +244,18 @@ export default function TransportModeSelector({
       </div>
 
       {/* Route Details and Start Button */}
-      <div className="p-4 border-b border-border bg-background">
-        <div className="space-y-3">
+      <div className="px-5 py-4 bg-white">
+        <div className="space-y-4">
           {/* Selected Route Info */}
           {(() => {
             const selectedModeData = modes.find(m => m.mode === selectedMode)
             if (!selectedModeData || selectedModeData.loading) {
               return (
-                <div className="flex items-center justify-center py-2 text-muted-foreground">
+                <div className="flex items-center justify-center py-4 text-gray-400">
                   <div className="flex items-center gap-2">
-                    <div className="w-1 h-1 bg-muted-foreground rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></div>
-                    <div className="w-1 h-1 bg-muted-foreground rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></div>
-                    <div className="w-1 h-1 bg-muted-foreground rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></div>
+                    <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></div>
+                    <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></div>
+                    <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></div>
                     <span className="ml-2 text-sm">Loading route...</span>
                   </div>
                 </div>
@@ -235,17 +263,14 @@ export default function TransportModeSelector({
             }
             
             return (
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between py-2">
                 <div>
-                  <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">
+                  <div className="text-4xl font-bold text-blue-600">
                     {selectedModeData.duration}
                   </div>
-                  <div className="text-sm text-muted-foreground">
-                    {selectedModeData.distance}
+                  <div className="text-base text-gray-600 mt-1">
+                    {selectedModeData.distance} • Fastest route
                   </div>
-                </div>
-                <div className="text-sm text-muted-foreground">
-                  Fastest route
                 </div>
               </div>
             )
@@ -255,9 +280,9 @@ export default function TransportModeSelector({
           <button
             onClick={handleStartNavigation}
             disabled={modes.find(m => m.mode === selectedMode)?.loading}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-4 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            className="w-full bg-blue-500 hover:bg-blue-600 active:bg-blue-700 text-white font-bold py-4 px-6 rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-lg shadow-lg"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>
             </svg>
             <span>Start</span>
@@ -265,5 +290,6 @@ export default function TransportModeSelector({
         </div>
       </div>
     </div>
+    </>
   )
 }
