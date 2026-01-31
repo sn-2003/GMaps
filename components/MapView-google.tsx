@@ -76,6 +76,7 @@ export default function MapView() {
   const previewPolyline = useRef<google.maps.Polyline | null>(null) // For previewing routes in transport selector
   const pendingWaypoints = useRef<Array<{ name: string; location: [number, number] }> | null>(null)
   const searchResultMarkers = useRef<google.maps.Marker[]>([]) // Markers for search results
+  const watchIdRef = useRef<number | null>(null) // For tracking real-time location during navigation
   const [sourceCoords, setSourceCoords] = useState<[number, number] | null>(null)
   const [destCoords, setDestCoords] = useState<[number, number] | null>(null)
   const [destName, setDestName] = useState<string | null>(null) // Store destination name
@@ -100,6 +101,7 @@ export default function MapView() {
   const [showTransportModeSelector, setShowTransportModeSelector] = useState(false)
   const [pendingNavigation, setPendingNavigation] = useState<{ name: string; coords: [number, number] } | null>(null)
   const [selectedTravelMode, setSelectedTravelMode] = useState<'DRIVING' | 'TWO_WHEELER' | 'WALKING'>('DRIVING')
+  const [isNavigationView, setIsNavigationView] = useState(true) // true = close 3D view, false = overview
 
   // Listen for direct destination setting from ChatPanel
   useEffect(() => {
@@ -157,6 +159,9 @@ export default function MapView() {
           
           // Clear search results
           clearSearchResults()
+          
+          // Start real-time location tracking
+          startLocationTracking()
           
           console.log('[MapView] Navigation started to:', pending.destination.name, pending.destination.coords, 'via', mode)
           if (onDestinationSetCallback) {
@@ -427,6 +432,10 @@ export default function MapView() {
         )
         
         console.log('[MapView] Proactive AI monitoring started')
+        
+        // Start real-time location tracking for navigation
+        startLocationTracking()
+        console.log('[MapView] Real-time location tracking started for navigation')
       } catch (error) {
         console.error('[MapView] Error drawing route:', error)
         setIsRouteActive(false)
@@ -441,6 +450,8 @@ export default function MapView() {
         stopProactiveMonitoring()
         console.log('[MapView] Stopped proactive monitoring')
       }
+      // Stop location tracking when route changes or component unmounts
+      stopLocationTracking()
     }
   }, [sourceCoords, destCoords, destName, selectedTravelMode, isMapLoaded])
 
@@ -591,12 +602,180 @@ export default function MapView() {
     // Clear search results
     clearSearchResults()
     
+    // Start real-time location tracking
+    startLocationTracking()
+    
     console.log('[MapView] Navigation started to:', pendingNavigation.name, pendingNavigation.coords, 'via', mode)
     if (onDestinationSetCallback) {
       onDestinationSetCallback(pendingNavigation)
     }
     
     setPendingNavigation(null)
+  }
+  
+  const startLocationTracking = () => {
+    console.log('[MapView] Starting real-time location tracking')
+    
+    if (!navigator.geolocation) {
+      console.error('[MapView] Geolocation not supported')
+      return
+    }
+    
+    // Stop any existing watch
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current)
+    }
+    
+    let lastRecenterTime = 0
+    
+    // Start watching position
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        const { latitude, longitude, heading } = position.coords
+        const newCoords: [number, number] = [longitude, latitude]
+        
+        console.log('[MapView] Location update:', latitude, longitude, 'heading:', heading)
+        
+        // Update source coordinates
+        setSourceCoords(newCoords)
+        
+        // Smoothly update marker position instead of recreating
+        if (map.current) {
+          if (currentLocationMarker.current) {
+            // Update existing marker smoothly
+            updateMarkerPosition(newCoords, heading || undefined)
+          } else {
+            // Create marker if it doesn't exist
+            addGlowingMarker(newCoords, heading || undefined)
+          }
+          
+          // Update camera for navigation view
+          const now = Date.now()
+          if (isNavigationView) {
+            // Close 3D navigation view - always follow user smoothly
+            if (now - lastRecenterTime > 1000) { // Update every second
+              map.current.panTo({ lat: latitude, lng: longitude })
+              
+              // Set tilt and heading for 3D perspective
+              map.current.setTilt(45) // Tilt camera for 3D view
+              if (heading !== null && heading !== undefined) {
+                map.current.setHeading(heading) // Rotate map to user's heading
+              }
+              map.current.setZoom(18) // Close zoom for navigation
+              
+              lastRecenterTime = now
+            }
+          } else {
+            // Overview mode - show full route, recenter less frequently
+            if (now - lastRecenterTime > 3000) { // Only recenter every 3 seconds
+              const mapCenter = map.current.getCenter()
+              if (mapCenter) {
+                const centerLat = mapCenter.lat()
+                const centerLng = mapCenter.lng()
+                const distance = calculateDistance([centerLng, centerLat], newCoords)
+                
+                // If user moved more than 1km from center, recenter
+                if (distance > 1000) {
+                  map.current.panTo({ lat: latitude, lng: longitude })
+                  map.current.setTilt(0) // Top-down view for overview
+                  map.current.setHeading(0) // North up
+                  lastRecenterTime = now
+                }
+              }
+            }
+          }
+        }
+        
+        // Update ETA and distance
+        if (destCoords) {
+          updateNavigationProgress(newCoords)
+        }
+      },
+      (error) => {
+        console.error('[MapView] Location tracking error:', error)
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 1000, // Allow 1 second old positions to reduce jitter
+        timeout: 10000 // Increase timeout
+      }
+    )
+  }
+  
+  const stopLocationTracking = () => {
+    console.log('[MapView] Stopping real-time location tracking')
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current)
+      watchIdRef.current = null
+    }
+  }
+  
+  const toggleNavigationView = () => {
+    setIsNavigationView(!isNavigationView)
+    
+    if (map.current && sourceCoords) {
+      if (!isNavigationView) {
+        // Switching to navigation view - close 3D
+        map.current.setTilt(45)
+        map.current.setZoom(18)
+        map.current.panTo({ lat: sourceCoords[1], lng: sourceCoords[0] })
+      } else {
+        // Switching to overview - show full route
+        map.current.setTilt(0)
+        map.current.setHeading(0)
+        
+        if (destCoords) {
+          // Fit bounds to show full route
+          const bounds = new google.maps.LatLngBounds()
+          bounds.extend({ lat: sourceCoords[1], lng: sourceCoords[0] })
+          bounds.extend({ lat: destCoords[1], lng: destCoords[0] })
+          map.current.fitBounds(bounds, { padding: 100 })
+        }
+      }
+    }
+  }
+  
+  const updateNavigationProgress = async (currentPos: [number, number]) => {
+    if (!destCoords || !globalRouteEngine) return
+    
+    try {
+      // Calculate remaining distance
+      const remainingDistance = calculateDistance(currentPos, destCoords)
+      setCurrentDistance(remainingDistance)
+      
+      // Check if close to next step and advance
+      if (steps.length > 0 && currentStepIndex < steps.length) {
+        const currentStep = steps[currentStepIndex]
+        if (currentStep?.end_location) {
+          const stepCoords: [number, number] = [
+            currentStep.end_location.lng(),
+            currentStep.end_location.lat()
+          ]
+          const distanceToStep = calculateDistance(currentPos, stepCoords)
+          
+          // If within 30m of step completion, advance to next step
+          if (distanceToStep < 30 && currentStepIndex < steps.length - 1) {
+            console.log('[MapView] Advancing to next step:', currentStepIndex + 1)
+            setCurrentStepIndex(currentStepIndex + 1)
+            
+            // Speak next instruction
+            const nextStep = steps[currentStepIndex + 1]
+            if (nextStep?.instructions) {
+              speak(nextStep.instructions.replace(/<[^>]*>/g, ''))
+            }
+          }
+        }
+      }
+      
+      // Check if reached destination (within 20m)
+      if (remainingDistance < 20) {
+        console.log('[MapView] Destination reached!')
+        speak('You have arrived at your destination')
+        handleCancelNavigation()
+      }
+    } catch (error) {
+      console.error('[MapView] Error updating navigation progress:', error)
+    }
   }
 
   const handleNearbySearch = (query: string, results: any[]) => {
@@ -757,28 +936,75 @@ export default function MapView() {
     }
   }
 
-  const addGlowingMarker = (coords: [number, number]) => {
+  const addGlowingMarker = (coords: [number, number], heading?: number) => {
     if (!map.current) return
 
     if (currentLocationMarker.current) {
       currentLocationMarker.current.setMap(null)
     }
 
-    currentLocationMarker.current = new google.maps.Marker({
-      position: { lat: coords[1], lng: coords[0] },
-      map: map.current,
-      icon: {
-        path: google.maps.SymbolPath.CIRCLE,
-        scale: 10,
-        fillColor: '#4285F4',
-        fillOpacity: 1,
-        strokeColor: '#ffffff',
-        strokeWeight: 3,
-      },
-      zIndex: 1000,
-    })
+    // If navigation is active and we have heading, show arrow pointing in direction
+    const isNavigating = isRouteActive || destCoords !== null
+    
+    if (isNavigating && heading !== undefined) {
+      // Navigation arrow marker
+      currentLocationMarker.current = new google.maps.Marker({
+        position: { lat: coords[1], lng: coords[0] },
+        map: map.current,
+        icon: {
+          path: 'M 0,-20 L 10,10 L 0,5 L -10,10 Z', // Arrow shape
+          fillColor: '#4285F4',
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: 2,
+          scale: 1.2,
+          rotation: heading, // Rotate arrow to heading direction
+        },
+        zIndex: 1000,
+      })
+    } else {
+      // Regular dot marker
+      currentLocationMarker.current = new google.maps.Marker({
+        position: { lat: coords[1], lng: coords[0] },
+        map: map.current,
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: 10,
+          fillColor: '#4285F4',
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: 3,
+        },
+        zIndex: 1000,
+      })
+    }
 
-    console.log('[MapView] Glowing marker added')
+    console.log('[MapView] Location marker added', isNavigating ? 'with navigation arrow' : 'as dot')
+  }
+  
+  const updateMarkerPosition = (coords: [number, number], heading?: number) => {
+    if (!map.current || !currentLocationMarker.current) return
+    
+    const newPosition = { lat: coords[1], lng: coords[0] }
+    
+    // Smoothly update position
+    currentLocationMarker.current.setPosition(newPosition)
+    
+    // Update icon if heading changed (for navigation arrow)
+    const isNavigating = isRouteActive || destCoords !== null
+    if (isNavigating && heading !== undefined) {
+      const currentIcon = currentLocationMarker.current.getIcon() as google.maps.Symbol
+      if (currentIcon && typeof currentIcon === 'object') {
+        // Only update if heading changed significantly (more than 10 degrees)
+        const rotationDiff = Math.abs((currentIcon.rotation || 0) - heading)
+        if (rotationDiff > 10) {
+          currentLocationMarker.current.setIcon({
+            ...currentIcon,
+            rotation: heading,
+          })
+        }
+      }
+    }
   }
   
   // Display toll plaza markers
@@ -1010,6 +1236,9 @@ export default function MapView() {
     setCurrentETA(null)
     setCurrentDistance(null)
     setIsRouteActive(false)
+    
+    // Stop real-time location tracking
+    stopLocationTracking()
 
     if (globalRouteEngine) {
       globalRouteEngine.stopETAUpdates()
@@ -1104,6 +1333,26 @@ export default function MapView() {
       {/* Map controls */}
       {!isLoadingLocation && sourceCoords && (
         <div className="absolute bottom-24 right-4 z-30 flex flex-col gap-2">
+          {/* Navigation view toggle - only show during active navigation */}
+          {isRouteActive && (
+            <button
+              onClick={toggleNavigationView}
+              className="flex items-center justify-center w-12 h-12 bg-white border border-gray-200 rounded-lg shadow-lg hover:shadow-xl transition-all"
+              aria-label="Toggle view mode"
+              title={isNavigationView ? 'Switch to Overview' : 'Switch to Navigation'}
+            >
+              {isNavigationView ? (
+                <svg className="w-6 h-6 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                </svg>
+              ) : (
+                <svg className="w-6 h-6 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
+                </svg>
+              )}
+            </button>
+          )}
+          
           {/* Traffic layer toggle */}
           <button
             onClick={() => {

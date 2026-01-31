@@ -229,7 +229,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
           }
         }
         
-        // Otherwise check for pending navigation (from transport selector)
+        // Check for pending navigation (from transport selector)
         const pending = brain.getPendingNavigation()
         if (pending) {
           // Import the function
@@ -248,18 +248,10 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
           setMessages((prev) => [...prev, assistantMessage])
           setIsSending(false)
           return
-        } else {
-          const assistantMessage: Message = {
-            id: `assistant-${Date.now()}`,
-            role: 'assistant',
-            content: 'Please select a destination and transport mode first from the map.',
-            timestamp: new Date(),
-          }
-          
-          setMessages((prev) => [...prev, assistantMessage])
-          setIsSending(false)
-          return
         }
+        
+        // If no pending navigation, this might be a direct destination request
+        // Let it fall through to the Gemini API which will handle it
       }
     }
 
