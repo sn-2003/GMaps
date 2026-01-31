@@ -475,7 +475,9 @@ Remember: You have rich context in ENRICHED ROUTE DATA. Use it to provide specif
       system,
       messages,
       tools,
-      temperature: 0.7, // Allow some creativity in responses
+      maxSteps: 5, // Allow multi-step reasoning
+      temperature: 0.3, // Lower temperature for more consistent tool calling
+      topP: 0.95,
     })
 
     console.log('[assistant] Gemini response:', { text, toolCalls })
