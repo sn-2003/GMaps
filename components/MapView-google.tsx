@@ -417,26 +417,27 @@ export default function MapView() {
         // Note: trackEvent with destination name was removed since dest is not in scope
         trackEvent('route_started')
         
-        // Start intelligent proactive monitoring
-        startProactiveMonitoring(
-          globalRouteEngine,
-          (suggestion: ProactiveSuggestion) => {
-            console.log('[MapView] Proactive suggestion:', suggestion)
-            
-            // Speak the suggestion
-            speak(suggestion.message)
-            
-            // Show visual notification (could be a toast)
-            console.log(`[AI Copilot - ${suggestion.priority}]: ${suggestion.message}`)
-            
-            trackEvent('proactive_suggestion', {
-              type: suggestion.type,
-              priority: suggestion.priority,
-              message: suggestion.message,
-            })
-          },
-          120000 // Check every 2 minutes
-        )
+        // Proactive monitoring disabled - requires Google Weather/AirQuality/Pollen APIs
+        // to be properly configured in Google Cloud Console
+        // startProactiveMonitoring(
+        //   globalRouteEngine,
+        //   (suggestion: ProactiveSuggestion) => {
+        //     console.log('[MapView] Proactive suggestion:', suggestion)
+        //     
+        //     // Speak the suggestion
+        //     speak(suggestion.message)
+        //     
+        //     // Show visual notification (could be a toast)
+        //     console.log(`[AI Copilot - ${suggestion.priority}]: ${suggestion.message}`)
+        //     
+        //     trackEvent('proactive_suggestion', {
+        //       type: suggestion.type,
+        //       priority: suggestion.priority,
+        //       message: suggestion.message,
+        //     })
+        //   },
+        //   120000 // Check every 2 minutes
+        // )
         
         console.log('[MapView] Proactive AI monitoring started')
         

@@ -7,6 +7,7 @@ interface SpeechOptions {
   enabled?: boolean
   rate?: number
   pitch?: number
+  onEnd?: () => void // Callback when speech completes
 }
 
 let isSpeaking = false
@@ -14,44 +15,59 @@ let speechEnabled = true
 
 /**
  * Convert text to speech using Web Speech API
- * Non-blocking, runs asynchronously
+ * Returns a Promise that resolves when speech completes
  */
-export function speak(text: string, options: SpeechOptions = {}): void {
-  const { enabled = true, rate = 1, pitch = 1 } = options
+export function speak(text: string, options: SpeechOptions = {}): Promise<void> {
+  const { enabled = true, rate = 1, pitch = 1, onEnd } = options
 
   if (!enabled || !speechEnabled) {
-    return
+    return Promise.resolve()
   }
 
   // Check if speechSynthesis is available
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     console.warn('[v0] Speech Synthesis API not available')
-    return
+    return Promise.resolve()
   }
 
-  // Cancel any ongoing speech
-  window.speechSynthesis.cancel()
+  return new Promise((resolve) => {
+    // Cancel any ongoing speech
+    window.speechSynthesis.cancel()
 
-  const utterance = new SpeechSynthesisUtterance(text)
-  utterance.rate = rate
-  utterance.pitch = pitch
-  utterance.volume = 1
+    const utterance = new SpeechSynthesisUtterance(text)
+    utterance.rate = rate
+    utterance.pitch = pitch
+    utterance.volume = 1
 
-  utterance.onstart = () => {
-    isSpeaking = true
-  }
+    utterance.onstart = () => {
+      isSpeaking = true
+    }
 
-  utterance.onend = () => {
-    isSpeaking = false
-  }
+    utterance.onend = () => {
+      isSpeaking = false
+      resolve()
+      // Trigger callback after a brief pause (like Gemini does)
+      if (onEnd) {
+        setTimeout(onEnd, 500)
+      }
+    }
 
-  utterance.onerror = (event) => {
-    console.error('[v0] Speech synthesis error:', event.error)
-    isSpeaking = false
-  }
+    utterance.onerror = (event) => {
+      if (event.error === 'not-allowed') {
+        console.warn('[Speech] Browser blocked speech - user interaction may be required first')
+      } else {
+        console.error('[v0] Speech synthesis error:', event.error)
+      }
+      isSpeaking = false
+      resolve()
+      if (onEnd) {
+        setTimeout(onEnd, 500)
+      }
+    }
 
-  // Speak asynchronously (non-blocking)
-  window.speechSynthesis.speak(utterance)
+    // Speak asynchronously (non-blocking)
+    window.speechSynthesis.speak(utterance)
+  })
 }
 
 /**

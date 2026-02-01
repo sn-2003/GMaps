@@ -4,6 +4,52 @@ import React from "react"
 
 import { useState, useRef, useEffect } from 'react'
 import { Mic, Send, ChevronDown, ChevronUp, Volume2, VolumeX } from 'lucide-react'
+
+// Utility to strip markdown and emojis for clean speech
+function stripMarkdownAndEmojis(text: string): string {
+  return text
+    // Remove markdown bold/italic
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/\*(.+?)\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/_(.+?)_/g, '$1')
+    // Remove markdown links [text](url)
+    .replace(/\[(.+?)\]\(.+?\)/g, '$1')
+    // Remove emojis (most common ones)
+    .replace(/[\u{1F300}-\u{1F9FF}]/gu, '')
+    .replace(/[\u{2600}-\u{26FF}]/gu, '')
+    .replace(/[\u{2700}-\u{27BF}]/gu, '')
+    // Clean up extra spaces
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+// Utility to render markdown as React elements
+function renderMarkdown(text: string): React.ReactNode {
+  const parts: React.ReactNode[] = []
+  let lastIndex = 0
+  
+  // Match **bold** text
+  const boldRegex = /\*\*(.+?)\*\*/g
+  let match
+  
+  while ((match = boldRegex.exec(text)) !== null) {
+    // Add text before the match
+    if (match.index > lastIndex) {
+      parts.push(text.substring(lastIndex, match.index))
+    }
+    // Add bold text
+    parts.push(<strong key={match.index}>{match[1]}</strong>)
+    lastIndex = match.index + match[0].length
+  }
+  
+  // Add remaining text
+  if (lastIndex < text.length) {
+    parts.push(text.substring(lastIndex))
+  }
+  
+  return parts.length > 0 ? parts : text
+}
 import { getRouteEngine, setDestinationDirect, cancelNavigation } from './MapView-google'
 import { hybridSearch } from '@/lib/location-google'
 import { speak, isSpeechEnabled, setSpeechEnabled } from '@/lib/speech'
@@ -49,8 +95,15 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
   const [isSending, setIsSending] = useState(false)
   const [isExpanded, setIsExpanded] = useState(false)
   const [speechEnabled, setSpeechEnabledState] = useState(true)
+  const [isVoiceInput, setIsVoiceInput] = useState(false) // Track if input is from voice
+  const [isWakeWordActive, setIsWakeWordActive] = useState(true) // Wake word detection enabled
+  const [isSpeechUnlocked, setIsSpeechUnlocked] = useState(false) // Track if TTS is unlocked
+  const [isNavigating, setIsNavigating] = useState(false) // Track if actively navigating
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const recognitionRef = useRef<SpeechRecognition | null>(null)
+  const wakeWordRecognitionRef = useRef<SpeechRecognition | null>(null)
+  const isWakeWordRunningRef = useRef(false)
+  const isNavigatingRef = useRef(false)
   const [userLocation, setUserLocation] = useState<[number, number] | null>(null)
   const [destinationHistory, setDestinationHistory] = useState<Array<{ name: string; coords: [number, number]; timestamp: Date }>>([])
 
@@ -72,6 +125,10 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
       const routeEngine = getRouteEngine()
       if (routeEngine) {
         const state = routeEngine.getState()
+        // Check if navigating
+        const navigating = !!state.currentRoute
+        setIsNavigating(navigating)
+        isNavigatingRef.current = navigating // Update ref for wake word handler
         if (state.source) {
           setUserLocation(state.source)
           return
@@ -108,28 +165,219 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
         recognition.onstart = () => {
           setIsListening(true)
-        }
-
-        recognition.onend = () => {
-          setIsListening(false)
-        }
-
-        recognition.onresult = (event: any) => {
-          let interimTranscript = ''
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            const transcript = event.results[i][0].transcript
-            if (event.results[i].isFinal) {
-              setInputValue((prev) => prev + transcript)
-            } else {
-              interimTranscript += transcript
+          console.log('[Recognition] Main recognition started')
+          // Stop wake word detection when actively using voice input
+          isWakeWordRunningRef.current = false
+          if (wakeWordRecognitionRef.current) {
+            try {
+              wakeWordRecognitionRef.current.abort()
+            } catch (e) {
+              // Ignore if already stopped
             }
           }
         }
 
+        recognition.onend = () => {
+          setIsListening(false)
+          console.log('[Recognition] Main recognition ended')
+          // Resume wake word detection after voice input ends
+          if (wakeWordRecognitionRef.current && isWakeWordActive) {
+            setTimeout(() => {
+              isWakeWordRunningRef.current = true
+              try {
+                wakeWordRecognitionRef.current?.start()
+                console.log('[WakeWord] Detection resumed after main recognition')
+              } catch (e) {
+                console.log('[WakeWord] Resume failed:', e)
+                isWakeWordRunningRef.current = false
+              }
+            }, 2000) // Longer delay to ensure stability
+          }
+        }
+
+        recognition.onresult = (event: any) => {
+          let interimTranscript = ''
+          let finalTranscript = ''
+          
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const transcript = event.results[i][0].transcript
+            if (event.results[i].isFinal) {
+              finalTranscript += transcript
+            } else {
+              interimTranscript += transcript
+            }
+          }
+          
+          // Update input with interim or final transcript
+          if (finalTranscript) {
+            setInputValue(finalTranscript)
+            // Auto-submit with voice flag = true
+            setTimeout(() => {
+              handleSubmitCommand(finalTranscript, true) // Pass true for isFromVoice
+            }, 500)
+          } else if (interimTranscript) {
+            setInputValue(interimTranscript)
+          }
+        }
+
         recognition.onerror = (event: any) => {
-          console.error('[v0] Speech recognition error:', event.error)
+          // Ignore "no-speech" - it's expected when listening but no input
+          if (event.error === 'no-speech') {
+            console.log('[Recognition] No speech detected, will auto-restart')
+          } else {
+            console.error('[v0] Speech recognition error:', event.error)
+          }
           setIsListening(false)
         }
+      }
+      
+      // Initialize wake word detection (separate continuous recognition)
+      if (SpeechRecognition) {
+        const wakeWordRecognition = new SpeechRecognition()
+        wakeWordRecognitionRef.current = wakeWordRecognition
+        wakeWordRecognition.continuous = true // Continuous listening for wake word
+        wakeWordRecognition.interimResults = false
+        wakeWordRecognition.lang = 'en-US'
+        
+        wakeWordRecognition.onstart = () => {
+          isWakeWordRunningRef.current = true
+          console.log('[WakeWord] Started')
+        }
+        
+        wakeWordRecognition.onresult = (event: any) => {
+          const last = event.results.length - 1
+          const transcript = event.results[last][0].transcript.toLowerCase().trim()
+          
+          // Unlock speech synthesis as soon as we hear ANY voice (before checking wake word)
+          if (!isSpeechUnlocked && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            const utterance = new SpeechSynthesisUtterance('')
+            utterance.volume = 0
+            window.speechSynthesis.speak(utterance)
+            setIsSpeechUnlocked(true)
+            console.log('[Speech] TTS unlocked - voice detected')
+          }
+          
+          console.log('[WakeWord] Heard:', transcript)
+          
+          // Check for wake words: mappy, mappi, mappies, mapi, etc.
+          const wakeWords = ['mappy', 'mappi', 'mappies', 'mapi', 'map pi', 'map pee', 'map e', 'happy', 'nappy', 'mapping']
+          const detectedWakeWord = wakeWords.find(word => transcript.includes(word))
+          
+          if (detectedWakeWord) {
+            console.log('[WakeWord] Wake word detected! Opening chat panel...')
+            
+            // Check if there's a command after the wake word
+            const wakeWordIndex = transcript.indexOf(detectedWakeWord)
+            const commandAfterWakeWord = transcript.substring(wakeWordIndex + detectedWakeWord.length).trim()
+            
+            // If already listening, ignore the wake word (user is just saying it again)
+            if (isListening) {
+              console.log('[WakeWord] Already listening, ignoring wake word')
+              return
+            }
+            
+            // Mark wake word as stopping
+            isWakeWordRunningRef.current = false
+            
+            // Stop wake word recognition
+            if (wakeWordRecognitionRef.current) {
+              try {
+                wakeWordRecognitionRef.current.abort()
+              } catch (e) {
+                // Ignore
+              }
+            }
+            
+            // Open chat panel if not expanded (but NOT during navigation)
+            if (!isExpanded && !isNavigatingRef.current) {
+              setIsExpanded(true)
+              console.log('[WakeWord] Opening chat panel')
+            } else if (isNavigatingRef.current) {
+              console.log('[WakeWord] Navigation active - keeping panel minimized')
+            }
+            
+            // If there's a command after the wake word, process it directly
+            if (commandAfterWakeWord && commandAfterWakeWord.length > 3) {
+              console.log('[WakeWord] Command detected after wake word:', commandAfterWakeWord)
+              // Ensure speech is unlocked before submitting command
+              if (!isSpeechUnlocked && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                const unlockUtterance = new SpeechSynthesisUtterance('Ready')
+                unlockUtterance.volume = 0.01
+                window.speechSynthesis.speak(unlockUtterance)
+                setIsSpeechUnlocked(true)
+              }
+              // Wait longer for panel to expand and speech to unlock, then submit the command
+              setTimeout(() => {
+                handleSubmitCommand(commandAfterWakeWord, true)
+              }, 800)
+            } else {
+              // No command, just start listening
+              setTimeout(() => {
+                if (recognitionRef.current && !isListening) {
+                  try {
+                    console.log('[WakeWord] Starting voice input...')
+                    recognitionRef.current.start()
+                  } catch (error) {
+                    console.log('[WakeWord] Recognition start failed:', error)
+                  }
+                }
+              }, 600)
+            }
+          }
+        }
+        
+        wakeWordRecognition.onerror = (event: any) => {
+          console.log('[WakeWord] Error:', event.error)
+          // Don't restart on 'aborted' - that means we manually stopped it
+          if (event.error === 'aborted' || event.error === 'no-speech') {
+            return
+          }
+          // Auto-restart on other errors only if should be running
+          if (isWakeWordRunningRef.current) {
+            setTimeout(() => {
+              try {
+                if (wakeWordRecognitionRef.current && isWakeWordActive && !isListening) {
+                  wakeWordRecognitionRef.current.start()
+                  console.log('[WakeWord] Restarted after error')
+                }
+              } catch (e) {
+                // Ignore restart errors
+              }
+            }, 2000) // Longer delay to prevent rapid restarts
+          }
+        }
+        
+        wakeWordRecognition.onend = () => {
+          console.log('[WakeWord] Recognition ended, shouldBeRunning:', isWakeWordRunningRef.current)
+          // Auto-restart only if it should be running and main recognition isn't active
+          if (isWakeWordRunningRef.current && isWakeWordActive && !isListening) {
+            setTimeout(() => {
+              try {
+                wakeWordRecognitionRef.current?.start()
+                console.log('[WakeWord] Restarted after end')
+              } catch (error) {
+                console.log('[WakeWord] Restart failed, will try again later')
+              }
+            }, 1000) // Longer delay for stability
+          }
+        }
+        
+        // Start wake word detection
+        try {
+          isWakeWordRunningRef.current = true
+          wakeWordRecognition.start()
+          console.log('[WakeWord] Detection started - say "Mappy" to activate')
+        } catch (error) {
+          console.error('[WakeWord] Failed to start:', error)
+          isWakeWordRunningRef.current = false
+        }
+      }
+    }
+    
+    // Cleanup on unmount
+    return () => {
+      if (wakeWordRecognitionRef.current) {
+        wakeWordRecognitionRef.current.stop()
       }
     }
   }, [])
@@ -140,13 +388,22 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
   }, [messages])
 
   const handleStartListening = () => {
+    // Unlock speech synthesis on first mic button click
+    if (!isSpeechUnlocked && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const utterance = new SpeechSynthesisUtterance('Hi')
+      utterance.volume = 0.01 // Very quiet but not silent
+      window.speechSynthesis.speak(utterance)
+      setIsSpeechUnlocked(true)
+      console.log('[Speech] TTS unlocked via mic button')
+    }
+    
     if (recognitionRef.current && !isListening) {
       setInputValue('')
       recognitionRef.current.start()
     }
   }
 
-  const handleSubmitCommand = async (commandText: string) => {
+  const handleSubmitCommand = async (commandText: string, isFromVoice: boolean = false) => {
     if (!commandText.trim()) return
 
     setIsSending(true)
@@ -161,6 +418,8 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
     setMessages((prev) => [...prev, userMessage])
     setInputValue('')
+    
+    console.log('[ChatPanel] handleSubmitCommand - isFromVoice:', isFromVoice)
     
     // Record command in AI Brain
     const brain = getAIBrain()
@@ -887,9 +1146,47 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
       setMessages((prev) => [...prev, assistantMessage])
 
-      // Speak the assistant response
+      // Capture voice flag from parameter (not state)
+      const shouldAutoListen = isFromVoice
+      
+      console.log('[ChatPanel] Speaking response, shouldAutoListen:', shouldAutoListen, 'isFromVoice:', isFromVoice)
+
+      // Speak the assistant response (clean version without markdown/emojis)
       if (speechEnabled) {
-        speak(assistantResponse, { rate: 1, pitch: 1 })
+        const cleanText = stripMarkdownAndEmojis(assistantResponse)
+        
+        // Speak with auto-listen callback (like Gemini/ChatGPT)
+        speak(cleanText, { 
+          rate: 1, 
+          pitch: 1,
+          onEnd: shouldAutoListen ? () => {
+            // Start listening when speech ends (Gemini-style)
+            console.log('[ChatPanel] onEnd callback triggered, hasRecognition:', !!recognitionRef.current)
+            
+            // Stop wake word first
+            isWakeWordRunningRef.current = false
+            if (wakeWordRecognitionRef.current) {
+              try {
+                wakeWordRecognitionRef.current.abort()
+              } catch (e) {
+                // Ignore
+              }
+            }
+            
+            // Start main recognition after a delay
+            setTimeout(() => {
+              if (recognitionRef.current) {
+                console.log('[ChatPanel] Attempting to start recognition...')
+                try {
+                  recognitionRef.current.start()
+                  console.log('[ChatPanel] Recognition started successfully')
+                } catch (error) {
+                  console.error('[ChatPanel] Recognition start error:', error)
+                }
+              }
+            }, 300)
+          } : undefined
+        })
       }
 
       onUserCommand?.(commandText)
@@ -905,9 +1202,25 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
       }
       setMessages((prev) => [...prev, errorMessage])
       
-      // Speak the error message
+      const shouldAutoListen = isFromVoice
+
+      // Speak the error message (clean version)
       if (speechEnabled) {
-        speak(errorContent, { rate: 1, pitch: 1 })
+        const cleanText = stripMarkdownAndEmojis(errorContent)
+        
+        speak(cleanText, { 
+          rate: 1, 
+          pitch: 1,
+          onEnd: shouldAutoListen ? () => {
+            if (recognitionRef.current) {
+              try {
+                recognitionRef.current.start()
+              } catch (error) {
+                console.log('[ChatPanel] Recognition error:', error)
+              }
+            }
+          } : undefined
+        })
       }
     } finally {
       setIsSending(false)
@@ -915,7 +1228,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
   }
 
   const handleSendClick = () => {
-    handleSubmitCommand(inputValue)
+    handleSubmitCommand(inputValue, false) // Text input, not voice
   }
 
   const handleKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -978,7 +1291,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                         : 'bg-muted text-muted-foreground rounded-bl-none'
                     }`}
                   >
-                    {message.content}
+                    {message.role === 'assistant' ? renderMarkdown(message.content) : message.content}
                   </div>
                 </div>
               ))}
