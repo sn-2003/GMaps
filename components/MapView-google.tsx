@@ -40,7 +40,6 @@ export function setDestinationCallback(callback: (dest: { name: string; coords: 
 }
 
 export function setDestinationDirect(dest: { name: string; coords: [number, number]; waypoints?: Array<{ name: string; location: [number, number] }> }) {
-  console.log('[MapView] setDestinationDirect called with:', dest)
   // Directly set the destination on the MapView component instance
   // We need to find a way to update destCoords state
   // Since we can't access state from here, we'll dispatch a custom event
@@ -49,14 +48,12 @@ export function setDestinationDirect(dest: { name: string; coords: [number, numb
 }
 
 export function cancelNavigation() {
-  console.log('[MapView] cancelNavigation called')
   // Dispatch custom event to trigger exit
   const event = new CustomEvent('cancelNavigation')
   window.dispatchEvent(event)
 }
 
 export function startNavigationWithMode(mode?: 'DRIVING' | 'TWO_WHEELER' | 'WALKING') {
-  console.log('[MapView] startNavigationWithMode called with mode:', mode)
   // Dispatch custom event to trigger navigation start from transport selector
   const event = new CustomEvent('startNavigationWithMode', { detail: { mode } })
   window.dispatchEvent(event)
@@ -122,11 +119,9 @@ export default function MapView() {
     const handleSetDestinationDirect = (event: Event) => {
       const customEvent = event as CustomEvent
       const dest = customEvent.detail as { name: string; coords: [number, number]; waypoints?: Array<{ name: string; location: [number, number] }> }
-      console.log('[MapView] Received setDestinationDirect event:', dest)
       
       // Store waypoints for later - RouteEngine may not exist yet
       if (dest.waypoints && dest.waypoints.length > 0) {
-        console.log('[MapView] Storing waypoints to add after RouteEngine init:', dest.waypoints.map(w => w.name))
         pendingWaypoints.current = dest.waypoints
       } else {
         pendingWaypoints.current = null
@@ -137,17 +132,14 @@ export default function MapView() {
     }
 
     const handleCancelNavigation = () => {
-      console.log('[MapView] Received cancelNavigation event')
       handleExitDirections()
     }
     
     const handleStartNavigationEvent = (e: any) => {
-      console.log('[MapView] Received startNavigationWithMode event')
       const brain = getAIBrain()
       if (brain) {
         const pending = brain.getPendingNavigation()
         if (pending) {
-          console.log('[MapView] Starting navigation from AI:', pending)
           const mode = e.detail?.mode || pending.mode
           
           // Set state and start navigation directly
@@ -177,7 +169,6 @@ export default function MapView() {
           // Start real-time location tracking
           startLocationTracking()
           
-          console.log('[MapView] Navigation started to:', pending.destination.name, pending.destination.coords, 'via', mode)
           if (onDestinationSetCallback) {
             onDestinationSetCallback(pending.destination)
           }
@@ -186,8 +177,6 @@ export default function MapView() {
           brain.setPendingNavigation(null)
           brain.setRouteOptions([])
           setPendingNavigation(null)
-        } else {
-          console.warn('[MapView] No pending navigation in AI Brain')
         }
       }
     }
@@ -223,12 +212,10 @@ export default function MapView() {
         const coords = coordsToMapbox(location.coords)
         setSourceCoords(coords)
         setLocationError(null)
-        console.log('[MapView] User location obtained:', coords)
       } catch (error) {
         const errorMsg =
           error instanceof Error ? error.message : 'Failed to get location'
         setLocationError(errorMsg)
-        console.error('[MapView] Location error:', errorMsg)
       } finally {
         setIsLoadingLocation(false)
       }
@@ -243,7 +230,6 @@ export default function MapView() {
 
     const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
     if (!apiKey) {
-      console.error('[MapView] Google Maps API key is not configured.')
       setLocationError('Google Maps API key not configured.')
       return
     }
@@ -284,7 +270,6 @@ export default function MapView() {
           ],
         })
 
-        console.log('[MapView] Google Maps initialized')
         setIsMapLoaded(true)
 
         // Add traffic layer
@@ -319,10 +304,8 @@ export default function MapView() {
             // Get first result which is usually the most specific address
             const address = result.results[0].formatted_address
             setOriginName(address)
-            console.log('[MapView] Origin address:', address)
           }
         } catch (geoError) {
-          console.error('[MapView] Geocoding error:', geoError)
           // Keep default "Your location" if geocoding fails
         }
         
@@ -332,7 +315,6 @@ export default function MapView() {
           brain.updateLocation(sourceCoords)
         }
       } catch (error) {
-        console.error('[MapView] Error initializing Google Maps:', error)
         setLocationError('Failed to initialize map.')
       }
     }
@@ -346,11 +328,8 @@ export default function MapView() {
 
     const drawRouteAndInit = async () => {
       try {
-        console.log('[MapView] Drawing route from', sourceCoords, 'to', destCoords)
-        
         // Clean up existing RouteEngine before creating a new one
         if (globalRouteEngine) {
-          console.log('[MapView] Cleaning up existing RouteEngine')
           globalRouteEngine.clearRoute()
           globalRouteEngine = null
         }
@@ -369,11 +348,6 @@ export default function MapView() {
           ? pendingWaypoints.current.map(wp => wp.location)
           : undefined
         
-        if (initialWaypoints && initialWaypoints.length > 0) {
-          console.log('[MapView] Initializing RouteEngine with', initialWaypoints.length, 'waypoints:', pendingWaypoints.current?.map(w => w.name))
-        }
-        
-        console.log('[MapView] Creating RouteEngine instance with destination:', destName, 'mode:', selectedTravelMode)
         // Two-wheeler uses DRIVING mode (follows same roads as cars)
         const travelMode = selectedTravelMode === 'TWO_WHEELER'
           ? google.maps.TravelMode.DRIVING
@@ -398,7 +372,6 @@ export default function MapView() {
           destName || undefined, // Pass destination name
           travelMode // Pass travel mode
         )
-        console.log('[MapView] RouteEngine initialized')
         
         // Notify AI Brain of navigation start
         const brain = getAIBrain()
@@ -439,13 +412,9 @@ export default function MapView() {
         //   120000 // Check every 2 minutes
         // )
         
-        console.log('[MapView] Proactive AI monitoring started')
-        
         // Start real-time location tracking for navigation
         startLocationTracking()
-        console.log('[MapView] Real-time location tracking started for navigation')
       } catch (error) {
-        console.error('[MapView] Error drawing route:', error)
         setIsRouteActive(false)
       }
     }
@@ -456,7 +425,6 @@ export default function MapView() {
       if (globalRouteEngine) {
         globalRouteEngine.stopETAUpdates()
         stopProactiveMonitoring()
-        console.log('[MapView] Stopped proactive monitoring')
       }
       // Stop location tracking when route changes or component unmounts
       stopLocationTracking()
@@ -475,7 +443,6 @@ export default function MapView() {
     
     // Show place details panel instead of directly navigating
     setSelectedPlace(dest)
-    console.log('[MapView] Place selected for details:', dest.name)
     
     // Center map on selected place
     if (map.current) {
@@ -525,7 +492,6 @@ export default function MapView() {
 
   const handleModeChange = async (mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING') => {
     // Update selected mode for preview and show route on map
-    console.log('[MapView] Preview mode changed to:', mode)
     setSelectedTravelMode(mode)
     
     // Record mode selection to AI Brain
@@ -572,19 +538,17 @@ export default function MapView() {
         // Fit map to show the route
         const bounds = new google.maps.LatLngBounds()
         route.overview_path.forEach(point => bounds.extend(point))
-        map.current.fitBounds(bounds, { padding: 100 })
+        map.current.fitBounds(bounds, 100)
 
-        console.log('[MapView] Preview route drawn for', mode)
       }
     } catch (error) {
-      console.error('[MapView] Error fetching preview route:', error)
+      // Error fetching preview route
     }
   }
 
   const handleTransportModeSelect = (mode: 'DRIVING' | 'TWO_WHEELER' | 'WALKING') => {
     if (!pendingNavigation) return
     
-    console.log('[MapView] Starting navigation with mode:', mode)
     setSelectedTravelMode(mode)
     setShowTransportModeSelector(false)
     
@@ -618,7 +582,6 @@ export default function MapView() {
     // Start real-time location tracking
     startLocationTracking()
     
-    console.log('[MapView] Navigation started to:', pendingNavigation.name, pendingNavigation.coords, 'via', mode)
     if (onDestinationSetCallback) {
       onDestinationSetCallback(pendingNavigation)
     }
@@ -627,10 +590,7 @@ export default function MapView() {
   }
   
   const startLocationTracking = () => {
-    console.log('[MapView] Starting real-time location tracking')
-    
     if (!navigator.geolocation) {
-      console.error('[MapView] Geolocation not supported')
       return
     }
     
@@ -650,7 +610,6 @@ export default function MapView() {
         
         // Filter out low accuracy positions (GPS noise)
         if (accuracy > 50) {
-          console.log('[MapView] Ignoring low accuracy position:', accuracy, 'm')
           return
         }
         
@@ -668,8 +627,6 @@ export default function MapView() {
         if (now - lastUpdateTime < 2000) {
           return
         }
-        
-        console.log('[MapView] Location update:', latitude, longitude, 'heading:', heading, 'accuracy:', accuracy)
         
         // Store this position
         lastPositionRef.current = newCoords
@@ -730,7 +687,7 @@ export default function MapView() {
         }
       },
       (error) => {
-        console.error('[MapView] Location tracking error:', error)
+        // Location tracking error
       },
       {
         enableHighAccuracy: true,
@@ -741,7 +698,6 @@ export default function MapView() {
   }
   
   const stopLocationTracking = () => {
-    console.log('[MapView] Stopping real-time location tracking')
     if (watchIdRef.current !== null) {
       navigator.geolocation.clearWatch(watchIdRef.current)
       watchIdRef.current = null
@@ -767,7 +723,7 @@ export default function MapView() {
           const bounds = new google.maps.LatLngBounds()
           bounds.extend({ lat: sourceCoords[1], lng: sourceCoords[0] })
           bounds.extend({ lat: destCoords[1], lng: destCoords[0] })
-          map.current.fitBounds(bounds, { padding: 100 })
+          map.current.fitBounds(bounds, 100)
         }
       }
     }
@@ -793,7 +749,6 @@ export default function MapView() {
           
           // If within 30m of step completion, advance to next step
           if (distanceToStep < 30 && currentStepIndex < steps.length - 1) {
-            console.log('[MapView] Advancing to next step:', currentStepIndex + 1)
             setCurrentStepIndex(currentStepIndex + 1)
             
             // Speak next instruction
@@ -807,19 +762,15 @@ export default function MapView() {
       
       // Check if reached destination (within 20m)
       if (remainingDistance < 20) {
-        console.log('[MapView] Destination reached!')
         speak('You have arrived at your destination')
-        handleCancelNavigation()
+        cancelNavigation()
       }
     } catch (error) {
-      console.error('[MapView] Error updating navigation progress:', error)
+      // Error updating navigation progress
     }
   }
 
   const handleNearbySearch = (query: string, results: any[]) => {
-    console.log('[MapView] Nearby search results:', results.length, 'places for', query)
-    console.log('[MapView] Results:', results)
-    
     // Record search activity to AI Brain
     const brain = getAIBrain()
     if (brain) {
@@ -836,7 +787,6 @@ export default function MapView() {
       results.sort((a, b) => (a.distance || 0) - (b.distance || 0))
     }
     
-    console.log('[MapView] Setting search results state with', results.length, 'items')
     setSearchResults(results)
     setSelectedResultId(null)
     
@@ -929,7 +879,6 @@ export default function MapView() {
   }
 
   const handleSearchResultClick = (result: any) => {
-    console.log('[MapView] Search result clicked:', result.name)
     setSelectedResultId(result.placeId)
     setSelectedPlace(result)
     
@@ -968,7 +917,7 @@ export default function MapView() {
         addGlowingMarker(coords)
       }
     } catch (error) {
-      console.error('[MapView] Error recentering location:', error)
+      // Error recentering location
     } finally {
       setIsRecenteringLocation(false)
     }
@@ -1016,8 +965,6 @@ export default function MapView() {
         zIndex: 1000,
       })
     }
-
-    console.log('[MapView] Location marker added', isNavigating ? 'with navigation arrow' : 'as dot')
   }
   
   const updateMarkerPosition = (coords: [number, number], heading?: number) => {
@@ -1085,8 +1032,6 @@ export default function MapView() {
       
       tollMarkers.current.push(marker)
     })
-    
-    console.log(`[MapView] Displayed ${tolls.length} toll markers`)
   }
   
   // Display speed camera markers
@@ -1130,8 +1075,6 @@ export default function MapView() {
       
       cameraMarkers.current.push(marker)
     })
-    
-    console.log(`[MapView] Displayed ${cameras.length} camera markers`)
   }
   
   // Function to display POI markers from enriched route data
@@ -1141,8 +1084,6 @@ export default function MapView() {
     // Clear existing POI markers
     poiMarkers.current.forEach(marker => marker.setMap(null))
     poiMarkers.current = []
-    
-    console.log(`[MapView] Displaying ${pois.length} POI markers`)
     
     // POI icon configuration
     const getPoiIcon = (type: string) => {
@@ -1252,7 +1193,6 @@ export default function MapView() {
     })
     
     setAirQualityInfo({ aqi, level: getAQILevel(aqi) })
-    console.log(`[MapView] Air quality overlay: AQI ${aqi} (${getAQILevel(aqi)})`)
   }
   
   // Expose functions globally for ChatPanel to call
@@ -1284,7 +1224,6 @@ export default function MapView() {
       globalRouteEngine = null
     }
 
-    console.log('[MapView] Directions exited - route cleared')
     trackEvent('route_ended', {
       eta_minutes: currentETA ? Math.round(currentETA) : null,
       distance_km: currentDistance ? Number((currentDistance / 1000).toFixed(1)) : null,
@@ -1368,13 +1307,12 @@ export default function MapView() {
       {/* Search Results List - Hide when place details are shown */}
       {searchResults.length > 0 && !selectedPlace && (
         <>
-          {console.log('[MapView] Rendering SearchResultsList with', searchResults.length, 'results')}
           <SearchResultsList
             results={searchResults}
             onResultClick={handleSearchResultClick}
             onNavigate={handleSearchResultNavigate}
             onClose={clearSearchResults}
-            selectedPlaceId={selectedResultId}
+            selectedPlaceId={selectedResultId ?? undefined}
           />
         </>
       )}
@@ -1702,7 +1640,7 @@ export default function MapView() {
 
       {/* Turn-by-turn panel */}
       {isRouteActive && steps.length > 0 && (
-        <TurnByTurnPanel steps={steps} currentIndex={currentStepIndex} userLocation={sourceCoords} />
+        <TurnByTurnPanel steps={steps} currentIndex={currentStepIndex} userLocation={sourceCoords ?? undefined} />
       )}
 
       {/* Exit button - Position based on chat panel state */}

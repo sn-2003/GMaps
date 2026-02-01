@@ -56,8 +56,6 @@ export default function DestinationSelector({
             .replace(/near me|nearby|around me|close to me/gi, '')
             .trim()
           
-          console.log('[DestinationSelector] Nearby search:', searchTerm, 'at', userLocation)
-          
           // Call nearby search API
           const response = await fetch(
             `/api/places-nearby?query=${encodeURIComponent(searchTerm || 'places')}&lat=${userLocation[1]}&lng=${userLocation[0]}&radius=5000`
@@ -65,7 +63,6 @@ export default function DestinationSelector({
           const data = await response.json()
           
           if (response.ok && data.results) {
-            console.log('[DestinationSelector] Found', data.results.length, 'nearby places')
             onNearbySearch(searchTerm || query, data.results)
             setQuery('') // Clear search
             setShowSuggestions(false)

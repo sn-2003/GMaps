@@ -100,7 +100,6 @@ export default function TransportModeSelector({
             )
           }
         } catch (error) {
-          console.error(`[TransportModeSelector] Error fetching ${mode.mode}:`, error)
           setModes(prevModes =>
             prevModes.map(m =>
               m.mode === mode.mode

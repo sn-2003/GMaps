@@ -59,7 +59,7 @@ export default function LocationSearchScreen({
           setResults(data.results)
         }
       } catch (error) {
-        console.error('Search error:', error)
+        // Search error
       } finally {
         setIsSearching(false)
       }

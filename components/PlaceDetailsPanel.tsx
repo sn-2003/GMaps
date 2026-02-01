@@ -88,11 +88,9 @@ export default function PlaceDetailsPanel({ place, onClose, onNavigate }: PlaceD
             `https://maps.googleapis.com/maps/api/place/photo?maxwidth=400&photo_reference=${p.photo_reference}&key=${apiKey}`
           ),
         })
-      } else {
-        console.error('[PlaceDetailsPanel] Error response:', data.error)
       }
     } catch (error) {
-      console.error('[PlaceDetailsPanel] Error fetching details:', error)
+      // Error fetching details
     } finally {
       setIsLoading(false)
     }

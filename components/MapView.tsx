@@ -54,12 +54,10 @@ export default function MapView() {
         const coords = coordsToMapbox(location.coords)
         setSourceCoords(coords)
         setLocationError(null)
-        console.log('[v0] User location obtained:', coords)
       } catch (error) {
         const errorMsg =
           error instanceof Error ? error.message : 'Failed to get location'
         setLocationError(errorMsg)
-        console.error('[v0] Location error:', errorMsg)
         // Show error to user instead of fallback - let them choose to retry or enter manually
         setIsLoadingLocation(false)
       } finally {
@@ -78,9 +76,6 @@ export default function MapView() {
 
     const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN
     if (!token) {
-      console.error(
-        '[v0] Mapbox token is not configured. Please add NEXT_PUBLIC_MAPBOX_TOKEN to your environment variables.'
-      )
       mapContainer.current.innerHTML =
         '<div style="display: flex; align-items: center; justify-content: center; height: 100%; font-size: 14px; color: #666;">Mapbox token not configured. Please add NEXT_PUBLIC_MAPBOX_TOKEN.</div>'
       return
@@ -101,8 +96,6 @@ export default function MapView() {
     })
 
     map.current.on('load', () => {
-      console.log('[v0] Map initialized at user location')
-      
       // Add glowing current location marker
       if (sourceCoords) {
         addGlowingMarker(sourceCoords)
@@ -124,7 +117,6 @@ export default function MapView() {
     const drawRouteAndInit = async () => {
       try {
         await drawRoute(map.current!, sourceCoords, destCoords)
-        console.log('[v0] Route drawn successfully')
         setIsRouteActive(true)
         trackEvent('route_started', {
           source: { lng: sourceCoords[0], lat: sourceCoords[1] },
@@ -146,9 +138,7 @@ export default function MapView() {
             setCurrentStepIndex(idx)
           }
         )
-        console.log('[v0] RouteEngine initialized with live ETA updates')
       } catch (error) {
-        console.error('[v0] Error drawing route:', error)
         setIsRouteActive(false)
       }
     }
@@ -165,7 +155,6 @@ export default function MapView() {
 
   const handleDestinationSelect = (dest: { name: string; coords: [number, number] }) => {
     setDestCoords(dest.coords)
-    console.log('[v0] Destination selected:', dest.name, dest.coords)
   }
 
   const handleRecenterLocation = async () => {
@@ -186,7 +175,7 @@ export default function MapView() {
         addGlowingMarker(coords)
       }
     } catch (error) {
-      console.error('[v0] Error recentering location:', error)
+      // Error recentering location
     } finally {
       setIsRecenteringLocation(false)
     }
@@ -211,8 +200,6 @@ export default function MapView() {
     })
       .setLngLat(coords)
       .addTo(map.current)
-
-    console.log('[v0] Glowing marker added at:', coords)
   }
 
   const handleExitDirections = () => {
@@ -248,7 +235,6 @@ export default function MapView() {
       })
     }
 
-    console.log('[v0] Directions exited')
     trackEvent('route_ended', {
       eta_minutes: currentETA ? Math.round(currentETA) : null,
       distance_km: currentDistance ? Number((currentDistance / 1000).toFixed(1)) : null,

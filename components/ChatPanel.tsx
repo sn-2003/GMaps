@@ -141,7 +141,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
           (position) => {
             setUserLocation([position.coords.longitude, position.coords.latitude])
           },
-          (error) => console.warn('[ChatPanel] Geolocation error:', error)
+          (error) => { /* Geolocation error */ }
         )
       }
     }
@@ -165,12 +165,11 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
         recognition.onstart = () => {
           setIsListening(true)
-          console.log('[Recognition] Main recognition started')
           // Stop wake word detection when actively using voice input
           isWakeWordRunningRef.current = false
           if (wakeWordRecognitionRef.current) {
             try {
-              wakeWordRecognitionRef.current.abort()
+              (wakeWordRecognitionRef.current as any).abort()
             } catch (e) {
               // Ignore if already stopped
             }
@@ -179,16 +178,13 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
         recognition.onend = () => {
           setIsListening(false)
-          console.log('[Recognition] Main recognition ended')
           // Resume wake word detection after voice input ends
           if (wakeWordRecognitionRef.current && isWakeWordActive) {
             setTimeout(() => {
               isWakeWordRunningRef.current = true
               try {
                 wakeWordRecognitionRef.current?.start()
-                console.log('[WakeWord] Detection resumed after main recognition')
               } catch (e) {
-                console.log('[WakeWord] Resume failed:', e)
                 isWakeWordRunningRef.current = false
               }
             }, 2000) // Longer delay to ensure stability
@@ -222,11 +218,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
         recognition.onerror = (event: any) => {
           // Ignore "no-speech" - it's expected when listening but no input
-          if (event.error === 'no-speech') {
-            console.log('[Recognition] No speech detected, will auto-restart')
-          } else {
-            console.error('[v0] Speech recognition error:', event.error)
-          }
           setIsListening(false)
         }
       }
@@ -241,7 +232,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         
         wakeWordRecognition.onstart = () => {
           isWakeWordRunningRef.current = true
-          console.log('[WakeWord] Started')
         }
         
         wakeWordRecognition.onresult = (event: any) => {
@@ -254,25 +244,19 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             utterance.volume = 0
             window.speechSynthesis.speak(utterance)
             setIsSpeechUnlocked(true)
-            console.log('[Speech] TTS unlocked - voice detected')
           }
-          
-          console.log('[WakeWord] Heard:', transcript)
           
           // Check for wake words: mappy, mappi, mappies, mapi, etc.
           const wakeWords = ['mappy', 'mappi', 'mappies', 'mapi', 'map pi', 'map pee', 'map e', 'happy', 'nappy', 'mapping']
           const detectedWakeWord = wakeWords.find(word => transcript.includes(word))
           
           if (detectedWakeWord) {
-            console.log('[WakeWord] Wake word detected! Opening chat panel...')
-            
             // Check if there's a command after the wake word
             const wakeWordIndex = transcript.indexOf(detectedWakeWord)
             const commandAfterWakeWord = transcript.substring(wakeWordIndex + detectedWakeWord.length).trim()
             
             // If already listening, ignore the wake word (user is just saying it again)
             if (isListening) {
-              console.log('[WakeWord] Already listening, ignoring wake word')
               return
             }
             
@@ -282,7 +266,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             // Stop wake word recognition
             if (wakeWordRecognitionRef.current) {
               try {
-                wakeWordRecognitionRef.current.abort()
+                (wakeWordRecognitionRef.current as any).abort()
               } catch (e) {
                 // Ignore
               }
@@ -291,14 +275,10 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             // Open chat panel if not expanded (but NOT during navigation)
             if (!isExpanded && !isNavigatingRef.current) {
               setIsExpanded(true)
-              console.log('[WakeWord] Opening chat panel')
-            } else if (isNavigatingRef.current) {
-              console.log('[WakeWord] Navigation active - keeping panel minimized')
             }
             
             // If there's a command after the wake word, process it directly
             if (commandAfterWakeWord && commandAfterWakeWord.length > 3) {
-              console.log('[WakeWord] Command detected after wake word:', commandAfterWakeWord)
               // Ensure speech is unlocked before submitting command
               if (!isSpeechUnlocked && typeof window !== 'undefined' && 'speechSynthesis' in window) {
                 const unlockUtterance = new SpeechSynthesisUtterance('Ready')
@@ -315,10 +295,9 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
               setTimeout(() => {
                 if (recognitionRef.current && !isListening) {
                   try {
-                    console.log('[WakeWord] Starting voice input...')
                     recognitionRef.current.start()
                   } catch (error) {
-                    console.log('[WakeWord] Recognition start failed:', error)
+                    // Failed to start
                   }
                 }
               }, 600)
@@ -327,7 +306,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         }
         
         wakeWordRecognition.onerror = (event: any) => {
-          console.log('[WakeWord] Error:', event.error)
           // Don't restart on 'aborted' - that means we manually stopped it
           if (event.error === 'aborted' || event.error === 'no-speech') {
             return
@@ -338,7 +316,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
               try {
                 if (wakeWordRecognitionRef.current && isWakeWordActive && !isListening) {
                   wakeWordRecognitionRef.current.start()
-                  console.log('[WakeWord] Restarted after error')
                 }
               } catch (e) {
                 // Ignore restart errors
@@ -348,15 +325,13 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         }
         
         wakeWordRecognition.onend = () => {
-          console.log('[WakeWord] Recognition ended, shouldBeRunning:', isWakeWordRunningRef.current)
           // Auto-restart only if it should be running and main recognition isn't active
           if (isWakeWordRunningRef.current && isWakeWordActive && !isListening) {
             setTimeout(() => {
               try {
                 wakeWordRecognitionRef.current?.start()
-                console.log('[WakeWord] Restarted after end')
               } catch (error) {
-                console.log('[WakeWord] Restart failed, will try again later')
+                // Restart failed
               }
             }, 1000) // Longer delay for stability
           }
@@ -366,9 +341,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         try {
           isWakeWordRunningRef.current = true
           wakeWordRecognition.start()
-          console.log('[WakeWord] Detection started - say "Mappy" to activate')
         } catch (error) {
-          console.error('[WakeWord] Failed to start:', error)
           isWakeWordRunningRef.current = false
         }
       }
@@ -394,7 +367,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
       utterance.volume = 0.01 // Very quiet but not silent
       window.speechSynthesis.speak(utterance)
       setIsSpeechUnlocked(true)
-      console.log('[Speech] TTS unlocked via mic button')
     }
     
     if (recognitionRef.current && !isListening) {
@@ -418,8 +390,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
     setMessages((prev) => [...prev, userMessage])
     setInputValue('')
-    
-    console.log('[ChatPanel] handleSubmitCommand - isFromVoice:', isFromVoice)
     
     // Record command in AI Brain
     const brain = getAIBrain()
@@ -479,8 +449,8 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             // Trigger destination selection
             const event = new CustomEvent('setDestinationDirect', {
               detail: {
-                lat: place.coords.lat,
-                lng: place.coords.lng,
+                lat: place.coords[1],
+                lng: place.coords[0],
                 name: place.name,
                 placeId: place.placeId
               }
@@ -536,25 +506,9 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
       // Build rich navigation context for intelligent AI (with data enrichment)
       const routeEngine = getRouteEngine()
-      console.log('[ChatPanel] Building context - RouteEngine:', routeEngine ? 'exists' : 'null')
-      if (routeEngine) {
-        const state = routeEngine.getState()
-        console.log('[ChatPanel] RouteEngine state:', {
-          hasCurrentRoute: !!state.currentRoute,
-          destination: state.destination,
-          eta: state.currentETA,
-          distance: state.currentDistance
-        })
-      }
       
       const navigationContext = await buildNavigationContext(routeEngine, {
         drivingTimeMinutes: getCurrentDrivingTime(),
-      })
-      
-      console.log('[ChatPanel] Navigation context:', {
-        isNavigating: navigationContext.isNavigating,
-        destination: navigationContext.destinationName,
-        etaMinutes: navigationContext.etaMinutes
       })
 
       const response = await fetch('/api/assistant', {
@@ -574,7 +528,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
       }
 
       const { toolCalls, text } = await response.json()
-      console.log('[copilot] Intelligent response:', { toolCalls, text })
 
       // Use Gemini's intelligent response directly - it's context-aware
       const textTrimmed = typeof text === 'string' ? text.trim() : ''
@@ -582,7 +535,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
       // Process tool calls with intelligent handling
       if (!toolCalls?.length && !textTrimmed) {
-        console.warn('[copilot] No tool calls or text returned, falling back to legacy intent parser')
         try {
           const legacyResp = await fetch('/api/parse-intent', {
             method: 'POST',
@@ -591,7 +543,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
           })
           if (legacyResp.ok) {
             const parsedIntent = await legacyResp.json()
-            console.log('[copilot] Legacy intent result:', parsedIntent)
 
             if (parsedIntent.intent === 'navigate') {
               const destination = parsedIntent.entities?.destination
@@ -619,7 +570,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                   const result = await routeEngine.addStop(category)
                   assistantResponse = result.message
                 } catch (error) {
-                  console.error('[ChatPanel] Error adding stop (legacy):', error)
                   assistantResponse = 'Failed to add stop. Please try again.'
                 }
               }
@@ -629,7 +579,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                 const result = await routeEngine?.correctRoute(correctionType)
                 assistantResponse = result?.message || 'Adjusted the route.'
               } catch (error) {
-                console.error('[ChatPanel] Error correcting route (legacy):', error)
                 assistantResponse = 'Failed to correct route.'
               }
             } else if (parsedIntent.intent === 'preference') {
@@ -644,7 +593,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             }
           }
         } catch (fallbackErr) {
-          console.error('[copilot] Legacy intent fallback failed:', fallbackErr)
+          // Legacy intent fallback failed
         }
       }
 
@@ -652,8 +601,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
         for (const call of toolCalls) {
           const callName = (call as any).name ?? (call as any).toolName
           const args: any = (call as any).args ?? (call as any).input ?? (call as any).parameters
-
-          console.log('[ChatPanel] Executing intelligent tool:', callName, args)
 
           if (callName === 'set_destination') {
             const destination = args?.destination
@@ -668,7 +615,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
               // Geocode via points if provided
               const waypoints: Array<{ name: string; location: [number, number] }> = []
               if (viaPoints.length > 0) {
-                console.log('[ChatPanel] Processing via points:', viaPoints)
                 for (const viaPoint of viaPoints) {
                   const viaResults = await hybridSearch(viaPoint, apiKey, userLocation || undefined)
                   if (viaResults.length > 0) {
@@ -676,7 +622,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                       name: viaResults[0].name,
                       location: viaResults[0].coords, // Use coords, not location
                     })
-                    console.log(`[ChatPanel] Via point resolved: ${viaPoint} → ${viaResults[0].name} at [${viaResults[0].coords}]`)
                   }
                 }
               }
@@ -690,9 +635,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
               
               // Check if user wants to go back to previous destination
               if ((reasoning.includes('back') || reasoning.includes('previous')) && destinationHistory.length > 0) {
-                console.log('[ChatPanel] User wants to go BACK to previous destination')
                 const previousDest = destinationHistory[destinationHistory.length - 1]
-                console.log('[ChatPanel] Returning to:', previousDest.name)
                 
                 // Remove from history since we're going back to it
                 setDestinationHistory(prev => prev.slice(0, -1))
@@ -716,8 +659,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                 const currentState = routeEngine.getState()
                 const currentDestCoords = currentState.destination
                 
-                console.log('[ChatPanel] User wants ANOTHER location, filtering out current + recent history')
-                
                 // Build list of coordinates to exclude
                 const excludeCoords: [number, number][] = []
                 if (currentDestCoords) {
@@ -732,8 +673,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                   }
                 })
                 
-                console.log('[ChatPanel] Excluding', excludeCoords.length, 'recent locations')
-                
                 // Filter out destinations within 100m of any excluded location
                 filteredResults = results.filter(r => {
                   return excludeCoords.every(excludeCoord => {
@@ -742,9 +681,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                       Math.pow(r.coords[1] - excludeCoord[1], 2)
                     ) * 111000 // rough conversion to meters
                     const isDifferent = distance > 100
-                    if (!isDifferent) {
-                      console.log(`[ChatPanel] Filtering out: ${r.name} (${distance.toFixed(0)}m from excluded location)`)
-                    }
                     return isDifferent
                   })
                 })
@@ -754,30 +690,26 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                 // Apply smart filtering based on user criteria
                 const filters = args?.filters
                 if (filters) {
-                  console.log('[ChatPanel] Applying smart filters:', filters)
-                  
                   // Filter by rating
                   if (filters.minRating) {
                     filteredResults = filteredResults.filter(r => 
-                      r.rating && r.rating >= filters.minRating!
+                      (r as any).rating && (r as any).rating >= filters.minRating!
                     )
-                    console.log(`[ChatPanel] After rating filter (≥${filters.minRating}):`, filteredResults.length)
                   }
                   
                   // Filter by open now
                   if (filters.openNow) {
-                    filteredResults = filteredResults.filter(r => r.openNow === true)
-                    console.log(`[ChatPanel] After openNow filter:`, filteredResults.length)
+                    filteredResults = filteredResults.filter(r => (r as any).openNow === true)
                   }
                   
                   // Filter by 24 hours
                   if (filters.open24Hours) {
                     filteredResults = filteredResults.filter(r => {
                       // Check if place has periods with all days open
-                      if (r.openingHours?.periods) {
+                      if ((r as any).openingHours?.periods) {
                         // 24h places typically have 1 period with open/close at same time
                         // or weekdayText containing "Open 24 hours"
-                        const has24h = r.openingHours.weekdayText?.some(text => 
+                        const has24h = (r as any).openingHours.weekdayText?.some((text: string) => 
                           text.toLowerCase().includes('24 hours') || 
                           text.toLowerCase().includes('open 24')
                         )
@@ -785,41 +717,36 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                       }
                       return false
                     })
-                    console.log(`[ChatPanel] After 24-hour filter:`, filteredResults.length)
                   }
                   
                   // Filter by price level
                   if (filters.maxPrice) {
                     filteredResults = filteredResults.filter(r => 
-                      r.priceLevel ? r.priceLevel <= filters.maxPrice! : true
+                      (r as any).priceLevel ? (r as any).priceLevel <= filters.maxPrice! : true
                     )
-                    console.log(`[ChatPanel] After maxPrice filter (≤${filters.maxPrice}):`, filteredResults.length)
                   }
                   
                   if (filters.minPrice) {
                     filteredResults = filteredResults.filter(r => 
-                      r.priceLevel ? r.priceLevel >= filters.minPrice! : false
+                      (r as any).priceLevel ? (r as any).priceLevel >= filters.minPrice! : false
                     )
-                    console.log(`[ChatPanel] After minPrice filter (≥${filters.minPrice}):`, filteredResults.length)
                   }
                   
                   // Sort results based on criteria
                   if (filters.sortBy === 'rating') {
                     filteredResults.sort((a, b) => {
-                      const ratingA = a.rating || 0
-                      const ratingB = b.rating || 0
+                      const ratingA = (a as any).rating || 0
+                      const ratingB = (b as any).rating || 0
                       // Higher rating first, then by review count
                       if (ratingA !== ratingB) return ratingB - ratingA
-                      return (b.userRatingsTotal || 0) - (a.userRatingsTotal || 0)
+                      return ((b as any).userRatingsTotal || 0) - ((a as any).userRatingsTotal || 0)
                     })
-                    console.log(`[ChatPanel] Sorted by rating (highest first)`)
                   } else if (filters.sortBy === 'price') {
                     filteredResults.sort((a, b) => {
-                      const priceA = a.priceLevel || 0
-                      const priceB = b.priceLevel || 0
+                      const priceA = (a as any).priceLevel || 0
+                      const priceB = (b as any).priceLevel || 0
                       return priceA - priceB // Lower price first
                     })
-                    console.log(`[ChatPanel] Sorted by price (cheapest first)`)
                   }
                   // Default is distance (already sorted by hybridSearch)
                 }
@@ -838,22 +765,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                 }
                 
                 const selectedDest = filteredResults[0]
-                
-                console.log('[ChatPanel] Search results for:', destination)
-                console.log('[ChatPanel] User location:', userLocation)
-                filteredResults.slice(0, 3).forEach((r, i) => {
-                  const ratingStr = r.rating ? ` ⭐${r.rating} (${r.userRatingsTotal || 0})` : ''
-                  const priceStr = r.priceLevel ? ` ${'$'.repeat(r.priceLevel)}` : ''
-                  const openStr = r.openNow === true ? ' 🟢' : r.openNow === false ? ' 🔴' : ''
-                  console.log(`  ${i + 1}. ${r.name}${ratingStr}${priceStr}${openStr} - ${r.distance ? (r.distance / 1000).toFixed(2) + ' km' : 'no distance'}`)
-                })
-                console.log('[ChatPanel] Selected:', selectedDest.name)
-                
-                console.log('[ChatPanel] Setting destination with waypoints:', { 
-                  destination: selectedDest.name,
-                  waypointsCount: waypoints.length, 
-                  waypoints: waypoints.map(w => w.name)
-                })
                 
                 // Pass waypoints through setDestinationDirect - MapView will handle adding them
                 setDestinationDirect({
@@ -889,12 +800,10 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                     prefs.avoidHighways = true
                   }
                   
-                  console.log('[ChatPanel] Recalculating route with preferences:', routeType, prefs)
                   // Recalculate existing route with new preferences
                   await routeEngine.recalculateRoute(prefs)
                   
                   // Re-enrich route data (POIs, tolls, traffic) for the new route
-                  console.log('[ChatPanel] Re-enriching route data for new route type')
                   await buildNavigationContext(routeEngine, {
                     drivingTimeMinutes: getCurrentDrivingTime(),
                   })
@@ -904,20 +813,20 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                 const placeDetails: string[] = []
                 
                 // Add rating info
-                if (selectedDest.rating) {
-                  placeDetails.push(`⭐ ${selectedDest.rating}/5 rating with ${selectedDest.userRatingsTotal || 0} reviews`)
+                if ((selectedDest as any).rating) {
+                  placeDetails.push(`⭐ ${(selectedDest as any).rating}/5 rating with ${(selectedDest as any).userRatingsTotal || 0} reviews`)
                 }
                 
                 // Add price info
-                if (selectedDest.priceLevel) {
+                if ((selectedDest as any).priceLevel) {
                   const priceLabels = ['Free', 'Budget-friendly', 'Moderate', 'Upscale', 'Luxury']
-                  const priceSymbols = '$'.repeat(selectedDest.priceLevel)
-                  placeDetails.push(`💰 ${priceSymbols} (${priceLabels[selectedDest.priceLevel]})`)
+                  const priceSymbols = '$'.repeat((selectedDest as any).priceLevel)
+                  placeDetails.push(`💰 ${priceSymbols} (${priceLabels[(selectedDest as any).priceLevel]})`)
                 }
                 
                 // Add open/closed status
-                if (selectedDest.openNow !== undefined) {
-                  placeDetails.push(selectedDest.openNow ? '🟢 Open now' : '🔴 Currently closed')
+                if ((selectedDest as any).openNow !== undefined) {
+                  placeDetails.push((selectedDest as any).openNow ? '🟢 Open now' : '🔴 Currently closed')
                 }
                 
                 // Don't show distance - it's straight-line, not route distance
@@ -939,17 +848,15 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                   method: 'intelligent_ai',
                   reasoning: args?.reasoning,
                   routeType,
-                  rating: selectedDest.rating,
-                  priceLevel: selectedDest.priceLevel,
+                  rating: (selectedDest as any).rating,
+                  priceLevel: (selectedDest as any).priceLevel,
                 })
               }
             } catch (error) {
-              console.error('[ChatPanel] Error searching destination:', error)
+              // Error searching destination
             }
           } else if (callName === 'analyze_route_options') {
             // Get route alternatives and show comparison
-            console.log('[ChatPanel] AI analyzing route options:', args)
-            
             if (routeEngine) {
               try {
                 const alternatives = await routeEngine.getRouteAlternatives()
@@ -976,7 +883,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                   assistantResponse = args?.explanation || 'Unable to calculate alternative routes right now.'
                 }
               } catch (error) {
-                console.error('[ChatPanel] Error getting alternatives:', error)
                 assistantResponse = args?.explanation || 'Error comparing routes.'
               }
             } else {
@@ -993,11 +899,9 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             // Validate that a route exists
             const hasActiveRoute = routeEngine?.getState()?.currentRoute
             if (!routeEngine || !hasActiveRoute) {
-              console.warn('[ChatPanel] add_stop called with no active route')
               assistantResponse = `I can't add a stop without an active route. Let me take you there instead: "${category}"`
               
               // Re-interpret as set_destination
-              console.log('[ChatPanel] Converting add_stop to set_destination')
               try {
                 const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
                 const results = await hybridSearch(category, apiKey, userLocation || undefined)
@@ -1006,7 +910,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                   assistantResponse = `Taking you to ${results[0].name}`
                 }
               } catch (error) {
-                console.error('[ChatPanel] Error searching for destination:', error)
                 assistantResponse = `I couldn't find "${category}". Please try again with a more specific location.`
               }
               continue
@@ -1033,11 +936,10 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                 ai_reasoning: args?.reasoning,
               })
             } catch (error) {
-              console.error('[ChatPanel] Error adding stop:', error)
+              // Error adding stop
             }
           } else if (callName === 'suggest_break') {
             // Proactive break suggestion from AI
-            console.log('[ChatPanel] AI suggesting break:', args)
             // The suggestion is already in assistantResponse from Gemini
             trackEvent('ai_proactive_break', {
               reason: args?.reason,
@@ -1045,14 +947,12 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             })
           } else if (callName === 'warn_traffic') {
             // Traffic warning from AI
-            console.log('[ChatPanel] AI traffic warning:', args)
             trackEvent('ai_traffic_warning', {
               severity: args?.severity,
               recommendation: args?.recommendation,
             })
           } else if (callName === 'learn_from_feedback') {
             // AI learning from user feedback
-            console.log('[ChatPanel] AI learning:', args)
             trackEvent('ai_learning', {
               feedback_type: args?.feedbackType,
               insight: args?.insight,
@@ -1067,7 +967,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
                 assistantResponse = args.response
               }
             } catch (error) {
-              console.error('[ChatPanel] Error correcting route:', error)
+              // Error correcting route
             }
           } else if (callName === 'cancel_navigation') {
             // Clear the route and exit navigation
@@ -1075,7 +975,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             if (routeEngine) {
               // Use the exported function to properly exit directions
               cancelNavigation()
-              console.log('[ChatPanel] Navigation cancelled by AI command')
               
               // Use AI's confirmation message
               assistantResponse = args?.confirmation || 'Navigation cancelled. Route cleared.'
@@ -1121,7 +1020,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             }
           } else if (callName === 'explain_route_intelligence') {
             // Gemini's intelligent route explanation
-            console.log('[ChatPanel] AI explaining route:', args)
             
             // Add the insights to the response so user sees the answer
             if (args?.insights) {
@@ -1148,8 +1046,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
       // Capture voice flag from parameter (not state)
       const shouldAutoListen = isFromVoice
-      
-      console.log('[ChatPanel] Speaking response, shouldAutoListen:', shouldAutoListen, 'isFromVoice:', isFromVoice)
 
       // Speak the assistant response (clean version without markdown/emojis)
       if (speechEnabled) {
@@ -1161,13 +1057,11 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
           pitch: 1,
           onEnd: shouldAutoListen ? () => {
             // Start listening when speech ends (Gemini-style)
-            console.log('[ChatPanel] onEnd callback triggered, hasRecognition:', !!recognitionRef.current)
-            
             // Stop wake word first
             isWakeWordRunningRef.current = false
             if (wakeWordRecognitionRef.current) {
               try {
-                wakeWordRecognitionRef.current.abort()
+                (wakeWordRecognitionRef.current as any).abort()
               } catch (e) {
                 // Ignore
               }
@@ -1176,12 +1070,10 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
             // Start main recognition after a delay
             setTimeout(() => {
               if (recognitionRef.current) {
-                console.log('[ChatPanel] Attempting to start recognition...')
                 try {
                   recognitionRef.current.start()
-                  console.log('[ChatPanel] Recognition started successfully')
                 } catch (error) {
-                  console.error('[ChatPanel] Recognition start error:', error)
+                  // Recognition start error
                 }
               }
             }, 300)
@@ -1191,8 +1083,6 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
 
       onUserCommand?.(commandText)
     } catch (error) {
-      console.error('[v0] Error calling intent parser:', error)
-      
       const errorContent = 'Sorry, I had trouble understanding that. Please try again.'
       const errorMessage: Message = {
         id: `assistant-${Date.now()}`,
@@ -1216,7 +1106,7 @@ export default function ChatPanel({ onUserCommand, onDestinationSet }: ChatPanel
               try {
                 recognitionRef.current.start()
               } catch (error) {
-                console.log('[ChatPanel] Recognition error:', error)
+                // Recognition error
               }
             }
           } : undefined
